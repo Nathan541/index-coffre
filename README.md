@@ -1,0 +1,35 @@
+# Index du coffre
+
+Module Obsidian qui tient à jour un fichier `Index du coffre.md` à la racine du coffre. Une IA (par exemple Claude avec son connecteur Google Drive) comprend la structure du coffre en lisant ce seul fichier.
+
+## Contenu de l'index
+
+- Pour chaque note : chemin, titre, propriétés du frontmatter, tags (frontmatter et texte), liens sortants, liens vers des notes absentes, rétroliens.
+- Pour chaque Base (`.base`) : nom, filtres de la Base, puis pour chaque vue ses filtres et la liste des fichiers qui correspondent.
+
+Les valeurs sont écrites en code (entre accents graves). Obsidian n'y voit ni liens ni tags, donc l'index ne modifie pas le graphe ni les rétroliens. L'index lui-même n'est jamais indexé.
+
+## Mise à jour
+
+Automatique, 5 secondes après la dernière création, modification, renommage ou suppression. Le fichier n'est réécrit que si son contenu change (la ligne « Mis à jour » seule ne compte pas), ce qui évite des allers-retours inutiles entre appareils. Commande manuelle : « Index du coffre : Mettre à jour l'index maintenant ».
+
+Avec Drive View, le module attend que le coffre soit monté et listé avant d'écrire.
+
+## Filtres des Bases
+
+Obsidian ne permet pas à un module d'exécuter la requête d'une Base. Le module évalue donc lui-même les filtres. Pris en charge :
+
+- `and`, `or`, `not`, `&&`, `||`, `!`, comparaisons, `+ - * / %`, listes `[...]`, `note.x`, `note["x"]`, propriété seule, `formula.x`.
+- Fichier : `file.name`, `basename`, `path`, `folder`, `ext`, `size`, `ctime`, `mtime`, `properties`, `tags`, `links`, `embeds`, `backlinks`, et `hasTag`, `inFolder`, `hasLink`, `hasProperty`, `asLink`.
+- Fonctions : `if`, `date`, `today`, `now`, `duration`, `link`, `file`, `list`, `number`, `max`, `min`.
+- Méthodes de texte, de liste, de nombre, de lien et d'objet les plus courantes (`contains`, `containsAll`, `containsAny`, `startsWith`, `endsWith`, `isEmpty`, `lower`, `join`, `linksTo`, `keys`…).
+
+Non pris en charge : `this` (dépend de l'endroit où la Base est affichée), expressions régulières, `filter`, `map`, `reduce`, `format` et quelques autres. Une Base ou une vue qui en utilise est signalée dans l'index au lieu de donner une liste fausse.
+
+## Installation
+
+Copier `plugin/manifest.json` et `plugin/main.js` dans `<coffre>/.obsidian/plugins/index-coffre/`, puis activer « Index du coffre » dans Réglages, Modules complémentaires.
+
+## Tests
+
+`npm test` (Node 20 ou plus, aucune dépendance).
