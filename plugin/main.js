@@ -1,12 +1,11 @@
 /*
- * Index du coffre : module Obsidian qui tient à jour un fichier Markdown à la racine du coffre.
+ * Index du coffre : module Obsidian qui tient à jour un index JSON à la racine du coffre.
  *
  * Pour chaque note : chemin, titre, propriétés, tags, liens sortants et rétroliens.
  * Pour chaque Base (.base) : nom, filtres et notes qui correspondent, vue par vue.
  *
- * Le fichier est fait pour être lu par une IA (par exemple Claude avec son connecteur Google Drive).
- * Les valeurs sont écrites en code (entre accents graves) : Obsidian n'y voit ni liens ni tags,
- * donc l'index ne modifie pas le graphe ni les rétroliens du coffre.
+ * Écrit « Index du coffre.json » (lu par une IA, par exemple Claude avec son connecteur Google Drive)
+ * et affiche ce JSON en tableaux dans « Index du coffre.md » via un bloc de code « index-coffre ».
  *
  * Fonctionne sur ordinateur et sur mobile : seulement l'API d'Obsidian, rien de Node ni d'Electron.
  */
@@ -16,6 +15,7 @@ const obsidian = require("obsidian");
 
 const LOG = "[Index du coffre]";
 const INDEX_PATH = "Index du coffre.md";
+const JSON_PATH = "Index du coffre.json";
 const DELAY_MS = 5000;
 const DATE_LINE_PREFIX = "Mis à jour : ";
 
@@ -758,16 +758,17 @@ function cleanFrontmatter(fm) {
 function createEnv(app, options) {
   const opts = options || {};
   const indexPath = opts.indexPath || INDEX_PATH;
+  const isOwn = (p) => p === indexPath || p === JSON_PATH;
   const mc = app.metadataCache;
   const resolvedLinks = {};
   const unresolvedLinks = {};
   for (const [src, targets] of Object.entries(mc.resolvedLinks || {})) {
-    if (src === indexPath) continue;
+    if (isOwn(src)) continue;
     resolvedLinks[src] = {};
-    for (const [dst, n] of Object.entries(targets || {})) if (dst !== indexPath) resolvedLinks[src][dst] = n;
+    for (const [dst, n] of Object.entries(targets || {})) if (!isOwn(dst)) resolvedLinks[src][dst] = n;
   }
   for (const [src, targets] of Object.entries(mc.unresolvedLinks || {})) {
-    if (src === indexPath) continue;
+    if (isOwn(src)) continue;
     unresolvedLinks[src] = Object.assign({}, targets);
   }
   const backlinks = new Map();
@@ -780,7 +781,7 @@ function createEnv(app, options) {
   }
   for (const list of backlinks.values()) list.sort(comparePaths);
 
-  const files = app.vault.getFiles().filter((f) => f.path !== indexPath);
+  const files = app.vault.getFiles().filter((f) => !isOwn(f.path));
   const byPath = new Map(files.map((f) => [f.path, f]));
   const parsed = new Map();
   const propsCache = new Map();
@@ -861,7 +862,7 @@ function createEnv(app, options) {
 function collectNotes(app, env) {
   const notes = [];
   for (const file of app.vault.getMarkdownFiles()) {
-    if (file.path === env.indexPath) continue;
+    if (file.path === env.indexPath || file.path === JSON_PATH) continue;
     const resolved = Object.keys(env.resolvedLinks[file.path] || {}).filter((p) => p !== file.path).sort(comparePaths);
     const missing = Object.keys(env.unresolvedLinks[file.path] || {}).sort(comparePaths);
     notes.push({
@@ -933,32 +934,16 @@ async function collectBases(app, env) {
 
 async function buildIndexData(app, options) {
   const env = createEnv(app, options);
-  return { notes: collectNotes(app, env), bases: await collectBases(app, env), fileCount: env.files.length };
+  const otherFiles = env.files
+    .filter((f) => f.extension !== "md" && f.extension !== "base")
+    .map((f) => ({ path: f.path, name: f.basename, extension: f.extension }))
+    .sort((a, b) => comparePaths(a.path, b.path));
+  return { notes: collectNotes(app, env), bases: await collectBases(app, env), otherFiles, fileCount: env.files.length };
 }
 
 // ---------------------------------------------------------------------------
-// Rendu Markdown
+// Index JSON (lu par Claude dans Google Drive)
 // ---------------------------------------------------------------------------
-
-// Texte en code Markdown, quel que soit son contenu : Obsidian n'y lit ni lien ni tag.
-function code(text) {
-  const s = String(text).replace(/\r?\n/g, " ");
-  const runs = s.match(/`+/g) || [];
-  const longest = runs.reduce((m, r) => Math.max(m, r.length), 0);
-  const fence = "`".repeat(longest + 1);
-  const pad = s.startsWith("`") || s.endsWith("`") || s === "" ? " " : "";
-  return `${fence}${pad}${s}${pad}${fence}`;
-}
-
-function propertyText(key, value) {
-  let v;
-  try {
-    v = JSON.stringify(value, (k, x) => (x instanceof Date ? x.toISOString() : x));
-  } catch (err) {
-    v = String(value);
-  }
-  return code(`${key}: ${v === undefined ? "null" : v}`);
-}
 
 function pad2(n) {
   return String(n).padStart(2, "0");
@@ -967,65 +952,231 @@ function formatDate(d) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-function renderIndex(data, now) {
-  const lines = [];
-  lines.push("# Index du coffre", "");
-  lines.push("> Fichier généré automatiquement par le module « Index du coffre ». Ne pas le modifier à la main : il est réécrit à chaque changement dans le coffre.", "");
-  lines.push(`${DATE_LINE_PREFIX}${formatDate(now)}`);
-  lines.push(`Contenu : ${data.notes.length} notes, ${data.bases.length} bases.`, "");
-  lines.push("## Comment lire cet index", "");
-  lines.push("- Chaque note a une section `###` qui porte son chemin depuis la racine du coffre.");
-  lines.push("- Les valeurs sont écrites en code. Les liens et rétroliens sont donnés par le chemin du fichier visé.");
-  lines.push("- « Liens absents » : liens vers des notes qui n'existent pas encore.");
-  lines.push("- Une ligne qui manque signifie que la liste est vide (pas de propriétés, pas de tags, etc.).");
-  lines.push("- Pour chaque Base : ses filtres, puis pour chaque vue ses propres filtres et les fichiers qui correspondent aux deux.");
-  lines.push("");
-  lines.push(`## Notes (${data.notes.length})`, "");
-  for (const note of data.notes) {
-    lines.push(`### ${code(note.path)}`);
-    lines.push(`- Titre : ${code(note.title)}`);
-    const props = Object.keys(note.properties);
-    if (props.length > 0) lines.push(`- Propriétés : ${props.map((k) => propertyText(k, note.properties[k])).join(", ")}`);
-    if (note.tags.length > 0) lines.push(`- Tags : ${note.tags.map(code).join(", ")}`);
-    if (note.links.length > 0) lines.push(`- Liens sortants : ${note.links.map(code).join(", ")}`);
-    if (note.missingLinks.length > 0) lines.push(`- Liens absents : ${note.missingLinks.map(code).join(", ")}`);
-    if (note.backlinks.length > 0) lines.push(`- Rétroliens : ${note.backlinks.map(code).join(", ")}`);
-    lines.push("");
-  }
-  lines.push(`## Bases (${data.bases.length})`, "");
-  if (data.bases.length === 0) lines.push("Aucune base dans le coffre.", "");
-  for (const base of data.bases) {
-    lines.push(`### ${code(base.path)}`);
-    lines.push(`- Nom : ${code(base.name)}`);
-    if (base.error) {
-      lines.push(`- Base illisible : ${code(base.error)}`, "");
-      continue;
-    }
-    lines.push(`- Filtres de la base : ${base.filters ? code(base.filters) : "aucun"}`);
-    if (base.unsupported) {
-      lines.push(`- Notes correspondantes : non calculées, filtre non pris en charge par ce module (${code(base.unsupported)}).`, "");
-      continue;
-    }
-    for (const view of base.views) {
-      const label = view.name ? `Vue ${code(view.name)}${view.type ? ` (${view.type})` : ""}` : "Résultat";
-      const filters = view.filters ? `filtres ${code(view.filters)}` : "sans filtre propre";
-      if (view.unsupported) {
-        lines.push(`- ${label}, ${filters} : non calculé, filtre non pris en charge (${code(view.unsupported)}).`);
-      } else {
-        lines.push(`- ${label}, ${filters} : ${view.matches.length} fichiers${view.matches.length ? ` : ${view.matches.map(code).join(", ")}` : "."}`);
-      }
-    }
-    lines.push("");
-  }
-  return `${lines.join("\n").trimEnd()}\n`;
+const FORMATS = {
+  gdoc: "Google Doc", gsheet: "Google Sheet", gslides: "Google Slides", gform: "Google Form", gdraw: "Google Drawing",
+  pdf: "PDF", png: "Image", jpg: "Image", jpeg: "Image", gif: "Image", webp: "Image", svg: "Image", heic: "Image",
+  canvas: "Canvas", mp4: "Vidéo", mov: "Vidéo", webm: "Vidéo", mp3: "Audio", m4a: "Audio", wav: "Audio", json: "JSON"
+};
+function formatOf(ext) {
+  const e = String(ext || "").toLowerCase();
+  return FORMATS[e] || e.toUpperCase();
 }
 
-// Contenu sans la ligne de date : sert à ne réécrire le fichier que si quelque chose a changé.
-function withoutDateLine(text) {
-  return String(text)
-    .split("\n")
-    .filter((l) => !l.startsWith(DATE_LINE_PREFIX))
-    .join("\n");
+function plainValue(v) {
+  try {
+    const s = JSON.stringify(v, (k, x) => (x instanceof Date ? x.toISOString() : x));
+    return s === undefined ? null : JSON.parse(s);
+  } catch (err) {
+    return String(v);
+  }
+}
+
+function buildJson(data, now) {
+  const missing = new Map();
+  for (const n of data.notes) {
+    for (const l of n.missingLinks) {
+      if (!missing.has(l)) missing.set(l, []);
+      missing.get(l).push(n.path);
+    }
+  }
+  const props = (p) => {
+    const out = {};
+    for (const k of Object.keys(p || {})) out[k] = plainValue(p[k]);
+    return out;
+  };
+  return {
+    description:
+      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. Liens sortants et rétroliens résolus par Obsidian. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre.",
+    mis_a_jour: formatDate(now),
+    totaux: { notes: data.notes.length, autres_fichiers: data.otherFiles.length, bases: data.bases.length },
+    notes: data.notes.map((n) => ({
+      chemin: n.path,
+      titre: n.title,
+      dossier: folderOf(n.path),
+      proprietes: props(n.properties),
+      tags: n.tags,
+      liens_sortants: n.links,
+      liens_absents: n.missingLinks,
+      retroliens: n.backlinks
+    })),
+    autres_fichiers: data.otherFiles.map((f) => ({ chemin: f.path, nom: f.name, dossier: folderOf(f.path), format: formatOf(f.extension) })),
+    liens_absents: [...missing.entries()].sort((a, b) => comparePaths(a[0], b[0])).map(([lien, cite]) => ({ lien, cite_dans: cite })),
+    bases: data.bases.map((b) => {
+      const base = { chemin: b.path, nom: b.name, filtres: b.filters || "" };
+      if (b.error) return Object.assign(base, { erreur: b.error, vues: [] });
+      if (b.unsupported) return Object.assign(base, { non_calcule: b.unsupported, vues: [] });
+      base.vues = b.views.map((v) => {
+        const vue = { nom: v.name || "", affichage: v.type || "", filtres: v.filters || "" };
+        if (v.unsupported) return Object.assign(vue, { non_calcule: v.unsupported });
+        const all = !b.filters && !v.filters;
+        vue.tous_les_fichiers = all;
+        vue.nombre = v.matches.length;
+        if (!all) vue.fichiers = v.matches;
+        return vue;
+      });
+      return base;
+    })
+  };
+}
+
+function jsonText(obj) {
+  return `${JSON.stringify(obj, null, 2)}\n`;
+}
+function withoutDate(text) {
+  try {
+    const o = JSON.parse(text);
+    delete o.mis_a_jour;
+    return JSON.stringify(o);
+  } catch (err) {
+    return String(text);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Affichage en tableaux dans « Index du coffre.md »
+// ---------------------------------------------------------------------------
+
+const BLOCK = "index-coffre";
+const VIEWER_CONTENT = `# Index du coffre\n\n> Affichage du fichier « ${JSON_PATH} », tenu à jour automatiquement par le module « Index du coffre ». Ne pas modifier à la main.\n\n\`\`\`${BLOCK}\n\`\`\`\n`;
+const VIEW_TYPES = { table: "Table", cards: "Cartes", list: "Liste", kanban: "Kanban", map: "Carte" };
+
+function labelOf(path) {
+  const name = String(path).split("/").pop();
+  return name.replace(/\.md$/i, "");
+}
+function folderLabel(f) {
+  return f ? f : "Racine";
+}
+function propText(v) {
+  if (v === null || v === undefined) return "";
+  if (Array.isArray(v)) return v.map(propText).join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+class IndexRender extends obsidian.MarkdownRenderChild {
+  constructor(el, plugin, sourcePath) {
+    super(el);
+    this.plugin = plugin;
+    this.sourcePath = sourcePath;
+  }
+  onload() {
+    const vault = this.plugin.app.vault;
+    const onChange = (f) => {
+      if (f && f.path === JSON_PATH) this.render();
+    };
+    this.registerEvent(vault.on("modify", onChange));
+    this.registerEvent(vault.on("create", onChange));
+    this.render();
+  }
+  link(parent, path) {
+    const app = this.plugin.app;
+    const a = parent.createEl("a", { cls: "internal-link", text: labelOf(path), href: path });
+    a.setAttr("data-href", path);
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      app.workspace.openLinkText(path, this.sourcePath, obsidian.Keymap.isModEvent(e));
+    });
+    return a;
+  }
+  links(parent, paths) {
+    (paths || []).forEach((p, i) => {
+      if (i > 0) parent.appendText(", ");
+      this.link(parent, p);
+    });
+  }
+  table(parent, headers, rows) {
+    const wrap = parent.createDiv({ cls: "index-coffre-scroll" });
+    const t = wrap.createEl("table", { cls: "index-coffre-table" });
+    const hr = t.createEl("thead").createEl("tr");
+    headers.forEach((h) => hr.createEl("th", { text: h }));
+    const body = t.createEl("tbody");
+    for (const row of rows) {
+      const tr = body.createEl("tr");
+      for (const cell of row) {
+        const td = tr.createEl("td");
+        if (typeof cell === "function") cell(td);
+        else if (cell !== null && cell !== undefined) td.setText(String(cell));
+      }
+    }
+  }
+  async render() {
+    const el = this.containerEl;
+    const vault = this.plugin.app.vault;
+    el.empty();
+    el.addClass("index-coffre");
+    const file = vault.getAbstractFileByPath(JSON_PATH);
+    if (!(file instanceof obsidian.TFile)) {
+      el.createEl("p", { text: `« ${JSON_PATH} » n'existe pas encore. Lance la commande « Mettre à jour l'index maintenant ».` });
+      return;
+    }
+    let d;
+    try {
+      d = JSON.parse(await vault.read(file));
+    } catch (err) {
+      el.createEl("p", { text: `Impossible de lire « ${JSON_PATH} » : ${err && err.message ? err.message : err}` });
+      return;
+    }
+    const t = d.totaux || {};
+    el.createEl("p", { cls: "index-coffre-meta", text: `Mis à jour : ${d.mis_a_jour || "?"} · ${t.notes || 0} notes · ${t.autres_fichiers || 0} autres fichiers · ${t.bases || 0} bases` });
+
+    // Notes
+    const notes = d.notes || [];
+    const core = new Set(["type", "statut", "resume", "résumé"]);
+    const hasOther = notes.some((n) => Object.keys(n.proprietes || {}).some((k) => !core.has(k)));
+    el.createEl("h2", { text: `Notes (${notes.length})` });
+    const headers = ["Note", "Dossier", "Type", "Statut", "Tags", "Résumé"];
+    if (hasOther) headers.push("Autres propriétés");
+    headers.push("Liens sortants", "Rétroliens");
+    this.table(el, headers, notes.map((n) => {
+      const p = n.proprietes || {};
+      const row = [
+        (td) => this.link(td, n.chemin),
+        folderLabel(n.dossier),
+        propText(p.type),
+        propText(p.statut),
+        (n.tags || []).join(", "),
+        propText(p.resume !== undefined ? p.resume : p["résumé"])
+      ];
+      if (hasOther) row.push(Object.keys(p).filter((k) => !core.has(k)).map((k) => `${k}: ${propText(p[k])}`).join(", "));
+      row.push((td) => this.links(td, n.liens_sortants), (td) => this.links(td, n.retroliens));
+      return row;
+    }));
+
+    // Autres fichiers
+    const others = d.autres_fichiers || [];
+    el.createEl("h2", { text: `Autres fichiers (${others.length})` });
+    this.table(el, ["Fichier", "Dossier", "Format"], others.map((f) => [(td) => this.link(td, f.chemin), folderLabel(f.dossier), f.format]));
+
+    // Liens absents
+    const missing = d.liens_absents || [];
+    el.createEl("h2", { text: `Liens absents (${missing.length})` });
+    this.table(el, ["Lien", "Cité dans"], missing.length ? missing.map((m) => [m.lien, (td) => this.links(td, m.cite_dans)]) : [["(aucun)", ""]]);
+
+    // Bases
+    const bases = d.bases || [];
+    el.createEl("h2", { text: `Bases (${bases.length})` });
+    const rows = [];
+    for (const b of bases) {
+      const baseCell = (td) => this.link(td, b.chemin);
+      if (b.erreur || b.non_calcule) {
+        rows.push([baseCell, "", "", b.filtres || "Aucun", b.erreur ? `Base illisible : ${b.erreur}` : `Non calculé : ${b.non_calcule}`]);
+        continue;
+      }
+      for (const v of b.vues || []) {
+        const filters = [b.filtres, v.filtres].filter(Boolean).join(" && ") || "Aucun";
+        let files;
+        if (v.non_calcule) files = `Non calculé : ${v.non_calcule}`;
+        else if (v.tous_les_fichiers) files = `Tous les fichiers du coffre (${v.nombre})`;
+        else files = (td) => {
+          td.appendText(`${v.nombre} : `);
+          this.links(td, v.fichiers);
+        };
+        rows.push([baseCell, v.nom, VIEW_TYPES[v.affichage] || v.affichage, filters, files]);
+      }
+    }
+    this.table(el, ["Base", "Vue", "Affichage", "Filtres", "Fichiers"], rows);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1039,6 +1190,9 @@ class VaultIndexPlugin extends obsidian.Plugin {
     this.rerun = false;
     this.indexPath = INDEX_PATH;
     this.delayMs = DELAY_MS;
+    this.registerMarkdownCodeBlockProcessor(BLOCK, (src, el, ctx) => {
+      ctx.addChild(new IndexRender(el, this, ctx.sourcePath));
+    });
     this.addCommand({
       id: "mettre-a-jour",
       name: "Mettre à jour l'index maintenant",
@@ -1047,13 +1201,11 @@ class VaultIndexPlugin extends obsidian.Plugin {
     this.app.workspace.onLayoutReady(() => {
       const vault = this.app.vault;
       const mc = this.app.metadataCache;
-      // Notes : après la relecture de leur contenu par Obsidian.
       this.registerEvent(mc.on("changed", (file) => this.onFileEvent(file && file.path)));
       this.registerEvent(mc.on("resolved", () => this.schedule()));
       this.registerEvent(vault.on("create", (file) => this.onFileEvent(file && file.path)));
       this.registerEvent(vault.on("delete", (file) => this.onFileEvent(file && file.path)));
       this.registerEvent(vault.on("rename", (file, oldPath) => this.onFileEvent(file && file.path, oldPath)));
-      // Bases et autres fichiers : Obsidian ne les relit pas dans son cache.
       this.registerEvent(
         vault.on("modify", (file) => {
           if (file && file.extension !== "md") this.onFileEvent(file.path);
@@ -1069,8 +1221,9 @@ class VaultIndexPlugin extends obsidian.Plugin {
   }
 
   onFileEvent(path, oldPath) {
-    // L'index lui-même n'est jamais indexé : pas de boucle.
-    if (path === this.indexPath && (oldPath === undefined || oldPath === this.indexPath)) return;
+    // Les deux fichiers de l'index ne sont jamais indexés : pas de boucle.
+    const own = (p) => p === INDEX_PATH || p === JSON_PATH;
+    if (own(path) && (oldPath === undefined || own(oldPath))) return;
     this.schedule();
   }
 
@@ -1082,7 +1235,6 @@ class VaultIndexPlugin extends obsidian.Plugin {
     }, this.delayMs);
   }
 
-  // Avec Drive View, attendre que le coffre soit monté et listé : sinon l'index serait vide.
   isVaultReady() {
     const plugins = this.app.plugins && this.app.plugins.plugins;
     const dv = plugins && plugins["drive-view"];
@@ -1112,8 +1264,8 @@ class VaultIndexPlugin extends obsidian.Plugin {
         if (manual) new obsidian.Notice("Index du coffre : aucune note trouvée, index non écrit.");
         return false;
       }
-      const content = renderIndex(data, now);
-      const written = await this.writeIndex(content);
+      const written = await this.writeFile(JSON_PATH, jsonText(buildJson(data, now)), (a, b) => withoutDate(a) === withoutDate(b));
+      await this.writeFile(INDEX_PATH, VIEWER_CONTENT, (a, b) => a.includes("```" + BLOCK));
       if (manual) new obsidian.Notice(written ? "Index du coffre mis à jour." : "Index du coffre déjà à jour.");
       return written;
     } catch (err) {
@@ -1129,41 +1281,22 @@ class VaultIndexPlugin extends obsidian.Plugin {
     }
   }
 
-  async writeIndex(content) {
+  // Écrit le fichier seulement si son contenu a changé (same(actuel, nouveau) === false).
+  async writeFile(path, content, same) {
     const vault = this.app.vault;
-    const existing = vault.getAbstractFileByPath(this.indexPath);
+    const existing = vault.getAbstractFileByPath(path);
     if (existing instanceof obsidian.TFile) {
       const current = await vault.read(existing);
-      if (withoutDateLine(current) === withoutDateLine(content)) return false;
+      if (same(current, content)) return false;
       await vault.modify(existing, content);
       return true;
     }
-    if (existing) throw new Error(`« ${this.indexPath} » existe déjà et n'est pas un fichier`);
-    await vault.create(this.indexPath, content);
+    if (existing) throw new Error(`« ${path} » existe déjà et n'est pas un fichier`);
+    await vault.create(path, content);
     return true;
   }
 }
 
 module.exports = VaultIndexPlugin;
 module.exports.default = VaultIndexPlugin;
-module.exports.__internals = {
-  INDEX_PATH,
-  DATE_LINE_PREFIX,
-  UnsupportedError,
-  EvalError,
-  tokenize,
-  parseExpression,
-  Evaluator,
-  FileRef,
-  LinkRef,
-  createEnv,
-  evalFilterTree,
-  evaluateBase,
-  filterToText,
-  buildIndexData,
-  renderIndex,
-  withoutDateLine,
-  code,
-  parseDuration,
-  parseDate
-};
+module.exports.__internals = { INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase };

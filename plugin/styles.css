@@ -1,0 +1,7 @@
+.index-coffre .index-coffre-meta { color: var(--text-muted); font-size: var(--font-ui-small); }
+.index-coffre .index-coffre-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 1.2em; }
+.index-coffre table.index-coffre-table { border-collapse: collapse; font-size: var(--font-ui-small); min-width: 100%; }
+.index-coffre table.index-coffre-table th,
+.index-coffre table.index-coffre-table td { border: 1px solid var(--background-modifier-border); padding: 4px 8px; vertical-align: top; text-align: left; }
+.index-coffre table.index-coffre-table th { background: var(--background-secondary); white-space: nowrap; }
+.index-coffre table.index-coffre-table td:first-child { white-space: nowrap; }
