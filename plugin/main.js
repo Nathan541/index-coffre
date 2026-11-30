@@ -1397,6 +1397,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
   setupHScroll(footer) {
     if (this.resizeObs) this.resizeObs.disconnect();
     this.resizeObs = null;
+    this.observedContent = null;
     this.hbar = null;
     if (obsidian.Platform && obsidian.Platform.isMobile) return;
     const wrap = this.tableWrap;
@@ -1405,15 +1406,21 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.hbar = hbar;
     this.hbarInner = inner;
     wrap.addClass("has-hscroll");
-    let lock = false;
-    const sync = (from, to) => () => {
-      if (lock) return;
-      lock = true;
-      to.scrollLeft = from.scrollLeft;
-      window.requestAnimationFrame(() => (lock = false));
-    };
-    hbar.addEventListener("scroll", sync(hbar, wrap));
-    wrap.addEventListener("scroll", sync(wrap, hbar));
+    // Seul l'élément sous le pointeur (ou que l'on fait glisser) pilote l'autre : sinon les deux
+    // s'envoient des positions décalées d'une image et le défilement saute en arrière.
+    let source = wrap;
+    const own = (el) => () => (source = el);
+    for (const el of [wrap, hbar]) {
+      el.addEventListener("pointerenter", own(el));
+      el.addEventListener("pointerdown", own(el));
+      el.addEventListener("wheel", own(el), { passive: true });
+    }
+    hbar.addEventListener("scroll", () => {
+      if (source === hbar && Math.abs(wrap.scrollLeft - hbar.scrollLeft) >= 1) wrap.scrollLeft = hbar.scrollLeft;
+    });
+    wrap.addEventListener("scroll", () => {
+      if (source === wrap && Math.abs(hbar.scrollLeft - wrap.scrollLeft) >= 1) hbar.scrollLeft = wrap.scrollLeft;
+    });
     if (typeof ResizeObserver === "function") {
       this.resizeObs = new ResizeObserver(() => this.updateHScroll());
       this.resizeObs.observe(wrap);
