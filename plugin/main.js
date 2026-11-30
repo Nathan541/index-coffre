@@ -1348,7 +1348,10 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.tableWrap = el.createDiv({ cls: "index-coffre-scroll" });
     this.selCountEl = null;
     this.selBtns = null;
-    if (this.plugin.selecting) this.renderSelBar(el);
+    // Pied collé en bas de l'écran : barre de défilement horizontale (ordinateur) et barre de sélection.
+    const footer = el.createDiv({ cls: "index-coffre-footer" });
+    this.setupHScroll(footer);
+    if (this.plugin.selecting) this.renderSelBar(footer);
     this.renderTable();
   }
   groupsOf(rows) {
@@ -1389,7 +1392,54 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     s.open = s.open === this.rowKey(r) ? null : this.rowKey(r);
     this.renderTable();
   }
+  // Barre de défilement horizontale toujours visible, synchronisée avec le tableau.
+  // Sur mobile, le tableau se fait glisser au doigt : pas de barre.
+  setupHScroll(footer) {
+    if (this.resizeObs) this.resizeObs.disconnect();
+    this.resizeObs = null;
+    this.hbar = null;
+    if (obsidian.Platform && obsidian.Platform.isMobile) return;
+    const wrap = this.tableWrap;
+    const hbar = footer.createDiv({ cls: "index-coffre-hscroll", attr: { "aria-hidden": "true" } });
+    const inner = hbar.createDiv({ cls: "index-coffre-hscroll-inner" });
+    this.hbar = hbar;
+    this.hbarInner = inner;
+    wrap.addClass("has-hscroll");
+    let lock = false;
+    const sync = (from, to) => () => {
+      if (lock) return;
+      lock = true;
+      to.scrollLeft = from.scrollLeft;
+      window.requestAnimationFrame(() => (lock = false));
+    };
+    hbar.addEventListener("scroll", sync(hbar, wrap));
+    wrap.addEventListener("scroll", sync(wrap, hbar));
+    if (typeof ResizeObserver === "function") {
+      this.resizeObs = new ResizeObserver(() => this.updateHScroll());
+      this.resizeObs.observe(wrap);
+    }
+  }
+  updateHScroll() {
+    const hbar = this.hbar;
+    if (!hbar || !this.tableWrap) return;
+    const wrap = this.tableWrap;
+    const content = wrap.firstElementChild;
+    if (content && this.resizeObs && this.observedContent !== content) {
+      if (this.observedContent) this.resizeObs.unobserve(this.observedContent);
+      this.resizeObs.observe(content);
+      this.observedContent = content;
+    }
+    const overflow = wrap.scrollWidth > wrap.clientWidth + 1;
+    hbar.toggleClass("is-hidden", !overflow);
+    this.hbarInner.style.width = `${wrap.scrollWidth}px`;
+    hbar.scrollLeft = wrap.scrollLeft;
+  }
+  onunload() {
+    if (this.resizeObs) this.resizeObs.disconnect();
+    this.resizeObs = null;
+  }
   renderTable() {
+    window.requestAnimationFrame(() => this.updateHScroll());
     const s = this.state;
     const rows = this.filtered();
     this.countEl.setText(`${rows.length} élément${rows.length > 1 ? "s" : ""} sur ${this.rows.length}`);

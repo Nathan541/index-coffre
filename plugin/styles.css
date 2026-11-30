@@ -118,7 +118,7 @@
 .index-coffre .index-coffre-item.is-selected { background: hsla(var(--interactive-accent-hsl), 0.12); }
 .index-coffre .index-coffre-card.is-selected { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), 0.08); }
 .index-coffre .index-coffre-card-top-left { display: flex; align-items: center; gap: 8px; }
-.index-coffre .index-coffre-selbar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-secondary); box-shadow: var(--shadow-s); }
+.index-coffre .index-coffre-selbar { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-secondary); box-shadow: var(--shadow-s); }
 .index-coffre .index-coffre-selbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding-inline-start: 4px; }
 .index-coffre .index-coffre-selbar-count { font-weight: var(--font-semibold); }
 .index-coffre button.index-coffre-selbar-cancel { min-height: 44px; padding: 0 14px; }
@@ -130,3 +130,17 @@
 .index-coffre button.index-coffre-selbar-action:disabled { opacity: 0.4; cursor: default; }
 .index-coffre .index-coffre-selbar-icon svg { width: 20px; height: 20px; }
 .index-coffre button.index-coffre-selbar-action .index-coffre-icon { color: var(--text-normal); }
+
+/* Pied collé en bas de l'écran : barre de défilement horizontale et barre de sélection */
+.index-coffre .index-coffre-footer { position: sticky; bottom: 0; z-index: 2; }
+.index-coffre .index-coffre-footer:empty { display: none; }
+.index-coffre .index-coffre-hscroll { overflow-x: auto; overflow-y: hidden; height: 14px; background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); }
+.index-coffre .index-coffre-hscroll.is-hidden { display: none; }
+.index-coffre .index-coffre-hscroll-inner { height: 1px; }
+.index-coffre .index-coffre-hscroll::-webkit-scrollbar { height: 12px; }
+.index-coffre .index-coffre-hscroll::-webkit-scrollbar-track { background: transparent; }
+.index-coffre .index-coffre-hscroll::-webkit-scrollbar-thumb { background: var(--background-modifier-border-hover, var(--text-faint)); border-radius: 6px; border: 3px solid var(--background-primary); }
+.index-coffre .index-coffre-hscroll::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+/* La barre native, en bas du tableau, fait doublon avec celle du pied */
+.index-coffre .index-coffre-scroll.has-hscroll { scrollbar-width: none; }
+.index-coffre .index-coffre-scroll.has-hscroll::-webkit-scrollbar { display: none; }
