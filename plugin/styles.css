@@ -105,3 +105,28 @@
 .index-coffre .is-grande .index-coffre-card-resume { -webkit-line-clamp: 6; }
 .index-coffre .index-coffre-card-foot { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: auto; }
 .index-coffre .index-coffre-card-detail { grid-column: 1 / -1; border-radius: 8px; border-bottom: none; }
+
+/* Dates */
+.index-coffre .index-coffre-date { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* Sélection multiple */
+.index-coffre .index-coffre-check-cell { width: 1%; padding-right: 4px !important; }
+.index-coffre input.index-coffre-check,
+.index-coffre input.index-coffre-check-all { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: var(--interactive-accent); }
+.index-coffre .index-coffre-check-empty { display: inline-block; width: 18px; }
+.index-coffre tr.index-coffre-row.is-selected > td,
+.index-coffre .index-coffre-item.is-selected { background: hsla(var(--interactive-accent-hsl), 0.12); }
+.index-coffre .index-coffre-card.is-selected { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), 0.08); }
+.index-coffre .index-coffre-card-top-left { display: flex; align-items: center; gap: 8px; }
+.index-coffre .index-coffre-selbar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-secondary); box-shadow: var(--shadow-s); }
+.index-coffre .index-coffre-selbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding-inline-start: 4px; }
+.index-coffre .index-coffre-selbar-count { font-weight: var(--font-semibold); }
+.index-coffre button.index-coffre-selbar-cancel { min-height: 44px; padding: 0 14px; }
+.index-coffre .index-coffre-selbar-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.index-coffre button.index-coffre-selbar-action { height: auto; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 4px; font-size: var(--font-ui-smaller); background: transparent; box-shadow: none; color: var(--text-normal); }
+.index-coffre button.index-coffre-selbar-action:hover { background: var(--background-modifier-hover); }
+.index-coffre button.index-coffre-selbar-action.mod-danger { color: var(--text-error); }
+.index-coffre button.index-coffre-selbar-action.mod-danger .index-coffre-icon { color: var(--text-error); }
+.index-coffre button.index-coffre-selbar-action:disabled { opacity: 0.4; cursor: default; }
+.index-coffre .index-coffre-selbar-icon svg { width: 20px; height: 20px; }
+.index-coffre button.index-coffre-selbar-action .index-coffre-icon { color: var(--text-normal); }

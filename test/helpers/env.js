@@ -57,10 +57,21 @@ class Plugin {
   addCommand(cmd) {
     this.commands.push(cmd);
   }
+  registerMarkdownCodeBlockProcessor() {}
+  async loadData() {
+    return null;
+  }
+  async saveData() {}
   async unload() {
     if (this.onunload) this.onunload();
     for (const ref of this._events) ref.off();
     this._events = [];
+  }
+}
+
+class MarkdownRenderChild {
+  constructor(el) {
+    this.containerEl = el;
   }
 }
 
@@ -89,7 +100,7 @@ function parseYaml(text) {
   return JSON.parse(JSON.stringify(yamlRegistry.get(text)));
 }
 
-const obsidian = { Plugin, Notice, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, __notices: notices };
+const obsidian = { Plugin, Notice, MarkdownRenderChild, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, __notices: notices };
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
