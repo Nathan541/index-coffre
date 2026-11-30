@@ -148,3 +148,11 @@
 /* La barre native, en bas du tableau, fait doublon avec celle du pied */
 .index-coffre .index-coffre-scroll.has-hscroll { scrollbar-width: none; }
 .index-coffre .index-coffre-scroll.has-hscroll::-webkit-scrollbar { display: none; }
+
+/* Panneau « ⋯ » */
+.index-coffre-more-panel { position: fixed; z-index: var(--layer-menu, 65); min-width: 220px; max-height: 70vh; overflow-y: auto; }
+.index-coffre-more-panel .menu-item { display: flex; align-items: center; gap: 8px; }
+.index-coffre-more-panel .menu-item-title { flex: 1; }
+.index-coffre-more-panel .index-coffre-more-end { display: flex; align-items: center; color: var(--text-muted); min-width: 16px; }
+.index-coffre-more-panel .index-coffre-more-end svg, .index-coffre-more-panel .menu-item-icon svg { width: 16px; height: 16px; }
+.index-coffre-more-panel .index-coffre-more-sub .menu-item { padding-left: 32px; }

@@ -1279,6 +1279,93 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     build(menu);
     menu.showAtMouseEvent(evt);
   }
+  // Panneau « ⋯ » maison : contrairement au menu d'Obsidian, il reste ouvert quand on coche une propriété.
+  toggleMorePanel(anchor) {
+    if (this.morePanel) return this.closeMorePanel();
+    const s = this.state;
+    const doc = anchor.ownerDocument;
+    const panel = doc.body.createDiv({ cls: "menu index-coffre-more-panel" });
+    this.morePanel = panel;
+    let propsOpen = false;
+    const item = (parent, icon, label, onClick, checked) => {
+      const it = parent.createDiv({ cls: "menu-item tappable" });
+      const ic = it.createDiv({ cls: "menu-item-icon" });
+      if (icon) this.icon(ic, icon, "");
+      it.createDiv({ cls: "menu-item-title", text: label });
+      const end = it.createDiv({ cls: "index-coffre-more-end" });
+      if (checked !== undefined && checked) this.icon(end, "check", "");
+      it.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onClick(it, end);
+      });
+      return { it, end };
+    };
+    const build = () => {
+      panel.empty();
+      const selecting = !!this.plugin.selecting;
+      item(panel, "list-checks", selecting ? "Terminer la sélection" : "Sélectionner", () => {
+        this.closeMorePanel();
+        this.setSelecting(!selecting);
+      });
+      panel.createDiv({ cls: "menu-separator" });
+      const head = item(panel, "eye", "Propriétés affichées", () => {
+        propsOpen = !propsOpen;
+        build();
+      });
+      head.end.empty();
+      this.icon(head.end, propsOpen ? "chevron-down" : "chevron-right", "");
+      if (propsOpen) {
+        const sub = panel.createDiv({ cls: "index-coffre-more-sub" });
+        COLUMNS.filter((c) => c.key !== "nom").forEach((c) => {
+          item(sub, null, c.label, (it, end) => {
+            const m = Array.isArray(s.masques) ? s.masques : [];
+            s.masques = m.includes(c.key) ? m.filter((k) => k !== c.key) : m.concat(c.key);
+            end.empty();
+            if (this.shown(c.key)) this.icon(end, "check", "");
+            this.plugin.saveViewState();
+            this.renderTable();
+          }, this.shown(c.key));
+        });
+      }
+      if (s.viewType === "tableau") {
+        panel.createDiv({ cls: "menu-separator" });
+        item(panel, "align-justify", "Lignes fines", (it, end) => {
+          s.lignesFines = !s.lignesFines;
+          end.empty();
+          if (s.lignesFines) this.icon(end, "check", "");
+          this.plugin.saveViewState();
+          this.renderTable();
+        }, !!s.lignesFines);
+      }
+    };
+    build();
+    const r = anchor.getBoundingClientRect();
+    const win = doc.defaultView || window;
+    panel.style.top = `${r.bottom + 4}px`;
+    panel.style.right = `${Math.max(8, win.innerWidth - r.right)}px`;
+    const outside = (e) => {
+      if (!panel.contains(e.target) && !anchor.contains(e.target)) this.closeMorePanel();
+    };
+    const esc = (e) => {
+      if (e.key === "Escape") this.closeMorePanel();
+    };
+    doc.addEventListener("pointerdown", outside, true);
+    doc.addEventListener("keydown", esc, true);
+    this.morePanelOff = () => {
+      doc.removeEventListener("pointerdown", outside, true);
+      doc.removeEventListener("keydown", esc, true);
+    };
+    if (!this.morePanelHooked) {
+      this.morePanelHooked = true;
+      this.register(() => this.closeMorePanel());
+    }
+  }
+  closeMorePanel() {
+    if (this.morePanelOff) this.morePanelOff();
+    this.morePanelOff = null;
+    if (this.morePanel) this.morePanel.remove();
+    this.morePanel = null;
+  }
   toolButton(parent, icon, label, active, onClick) {
     const b = parent.createEl("button", { cls: `index-coffre-tool${active ? " is-active" : ""}` });
     this.icon(b, icon);
@@ -1346,24 +1433,10 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     // Menu « ⋯ » : sélection multiple et options d'affichage.
     const more = bar.createEl("button", { cls: `index-coffre-tool index-coffre-more${selecting ? " is-active" : ""}`, attr: { "aria-label": "Plus d'options" } });
     this.icon(more, "more-horizontal");
-    more.addEventListener("click", (evt) => this.menuAt(evt, (menu) => {
-      menu.addItem((it) => it.setTitle(selecting ? "Terminer la sélection" : "Sélectionner").setIcon("list-checks").onClick(() => this.setSelecting(!selecting)));
-      // Propriétés affichées (tableau, liste et galerie). Le nom reste toujours visible.
-      menu.addSeparator();
-      menu.addItem((it) => it.setTitle("Propriétés affichées").setIcon("eye").setDisabled(true));
-      COLUMNS.filter((c) => c.key !== "nom").forEach((c) => menu.addItem((it) => it.setTitle(c.label).setChecked(this.shown(c.key)).onClick(() => {
-        const m = Array.isArray(s.masques) ? s.masques : [];
-        s.masques = m.includes(c.key) ? m.filter((k) => k !== c.key) : m.concat(c.key);
-        this.renderAll();
-      })));
-      if (s.viewType === "tableau") {
-        menu.addSeparator();
-        menu.addItem((it) => it.setTitle("Lignes fines").setIcon("align-justify").setChecked(!!s.lignesFines).onClick(() => {
-          s.lignesFines = !s.lignesFines;
-          this.renderAll();
-        }));
-      }
-    }));
+    more.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      this.toggleMorePanel(more);
+    });
 
     this.countEl = el.createEl("p", { cls: "index-coffre-meta" });
     this.tableWrap = el.createDiv({ cls: "index-coffre-scroll" });
