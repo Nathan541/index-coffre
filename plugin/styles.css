@@ -1,7 +1,107 @@
-.index-coffre .index-coffre-meta { color: var(--text-muted); font-size: var(--font-ui-small); }
+/* Page de l'index en pleine largeur, même avec « Longueur de ligne lisible » activée. */
+.index-coffre-page { --file-line-width: 100%; }
+.index-coffre-page .markdown-preview-sizer,
+.index-coffre-page .cm-sizer { max-width: none !important; }
+
+.index-coffre { font-size: var(--font-ui-medium); }
+.index-coffre .index-coffre-meta { color: var(--text-muted); font-size: var(--font-ui-small); margin: 0.4em 0; }
+.index-coffre .index-coffre-icon { display: inline-flex; align-items: center; vertical-align: middle; color: var(--text-muted); --icon-size: 15px; }
+.index-coffre .index-coffre-icon svg { width: 15px; height: 15px; }
+
+/* Barre d'outils façon Notion */
+.index-coffre .index-coffre-bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0.8em 0 0.4em; padding-bottom: 8px; border-bottom: 1px solid var(--background-modifier-border); }
+.index-coffre button.index-coffre-tool { display: inline-flex; align-items: center; gap: 6px; background: transparent; box-shadow: none; border: none; color: var(--text-muted); padding: 4px 8px; height: auto; border-radius: 6px; font-size: var(--font-ui-small); cursor: pointer; }
+.index-coffre button.index-coffre-tool:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.index-coffre button.index-coffre-tool.is-active, .index-coffre button.index-coffre-tool.is-active .index-coffre-icon { color: var(--interactive-accent); }
+.index-coffre .index-coffre-search { margin-left: auto; flex: 0 1 240px; min-width: 140px; height: 28px; font-size: var(--font-ui-small); }
+
+.index-coffre .index-coffre-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.index-coffre button.index-coffre-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-ui-smaller); padding: 2px 8px; border-radius: 999px; height: auto; box-shadow: none; border: 1px solid var(--interactive-accent); background: transparent; color: var(--interactive-accent); cursor: pointer; }
+.index-coffre button.index-coffre-chip .index-coffre-icon { color: inherit; }
+
+/* Tableau */
 .index-coffre .index-coffre-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 1.2em; }
-.index-coffre table.index-coffre-table { border-collapse: collapse; font-size: var(--font-ui-small); min-width: 100%; }
+.index-coffre table.index-coffre-table { border-collapse: collapse; width: 100%; font-size: var(--font-ui-small); }
 .index-coffre table.index-coffre-table th,
-.index-coffre table.index-coffre-table td { border: 1px solid var(--background-modifier-border); padding: 4px 8px; vertical-align: top; text-align: left; }
-.index-coffre table.index-coffre-table th { background: var(--background-secondary); white-space: nowrap; }
-.index-coffre table.index-coffre-table td:first-child { white-space: nowrap; }
+.index-coffre table.index-coffre-table td { border: none; border-bottom: 1px solid var(--background-modifier-border); padding: 6px 10px; vertical-align: top; text-align: left; }
+.index-coffre table.index-coffre-table th { color: var(--text-muted); font-weight: 500; white-space: nowrap; background: transparent; }
+.index-coffre th.index-coffre-sortable { cursor: pointer; user-select: none; }
+.index-coffre th.index-coffre-sortable:hover { color: var(--text-normal); }
+.index-coffre .index-coffre-sort-icon { margin-left: 4px; }
+.index-coffre tr.index-coffre-row { cursor: pointer; }
+.index-coffre tr.index-coffre-row:hover > td { background: var(--background-modifier-hover); }
+.index-coffre tr.index-coffre-row.is-open > td { background: var(--background-secondary); }
+.index-coffre td.index-coffre-name { white-space: nowrap; font-weight: 500; }
+.index-coffre td.index-coffre-name .index-coffre-icon { margin-right: 6px; }
+.index-coffre td.index-coffre-name a.internal-link { text-decoration: none; color: var(--text-normal); }
+.index-coffre td.index-coffre-name a.internal-link:hover { text-decoration: underline; }
+.index-coffre .index-coffre-caret { opacity: 0.5; }
+.index-coffre td.index-coffre-resume { min-width: 280px; color: var(--text-muted); }
+.index-coffre td.index-coffre-nowrap { white-space: nowrap; }
+.index-coffre .index-coffre-type { font-size: var(--font-ui-smaller); padding: 1px 6px; border-radius: 4px; background: var(--background-modifier-hover); white-space: nowrap; }
+.index-coffre .index-coffre-pill { font-size: var(--font-ui-smaller); padding: 1px 8px; border-radius: 999px; background: hsla(var(--interactive-accent-hsl), 0.15); color: var(--text-normal); white-space: nowrap; }
+.index-coffre .index-coffre-missing { color: var(--text-faint); font-style: italic; }
+
+/* Groupes */
+.index-coffre tr.index-coffre-group > td { cursor: pointer; padding-top: 14px; font-weight: 600; border-bottom: 1px solid var(--background-modifier-border); }
+.index-coffre tr.index-coffre-group .index-coffre-icon { margin-right: 6px; }
+.index-coffre .index-coffre-group-count { margin-left: 8px; color: var(--text-faint); font-weight: 400; }
+
+/* Panneau des propriétés sous la ligne */
+.index-coffre td.index-coffre-detail { background: var(--background-secondary); padding: 12px 16px 16px 36px; cursor: default; }
+.index-coffre .index-coffre-props { display: grid; grid-template-columns: minmax(110px, 160px) 1fr; gap: 6px 12px; align-items: center; max-width: 760px; margin-bottom: 10px; }
+.index-coffre .index-coffre-prop-key { color: var(--text-muted); font-size: var(--font-ui-small); }
+.index-coffre .index-coffre-prop-value { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.index-coffre .index-coffre-input { flex: 1; min-width: 0; font-size: var(--font-ui-small); }
+.index-coffre textarea.index-coffre-input { min-height: 56px; resize: vertical; }
+.index-coffre .index-coffre-del { opacity: 0.5; }
+.index-coffre .index-coffre-del:hover { opacity: 1; }
+.index-coffre .index-coffre-add { display: flex; flex-wrap: wrap; gap: 6px; max-width: 760px; margin: 6px 0 10px; }
+.index-coffre .index-coffre-add .index-coffre-input { flex: 1 1 160px; }
+.index-coffre .index-coffre-actions { margin: 6px 0 10px; }
+/* Vraies colonnes : séparateurs verticaux */
+.index-coffre table.index-coffre-table th,
+.index-coffre table.index-coffre-table td { border-right: 1px solid var(--background-modifier-border); }
+.index-coffre table.index-coffre-table th:last-child,
+.index-coffre table.index-coffre-table td:last-child { border-right: none; }
+.index-coffre table.index-coffre-table tr.index-coffre-group > td,
+.index-coffre table.index-coffre-table td.index-coffre-detail { border-right: none; }
+/* Marge intérieure : chaque élément à 12px du bord du bloc */
+.index-coffre { padding: 12px; box-sizing: border-box; }
+.index-coffre .index-coffre-meta:first-child { margin-top: 0; }
+.index-coffre .index-coffre-scroll { margin-bottom: 0; }
+/* Séparateur dans la barre d'outils */
+.index-coffre .index-coffre-sep { width: 1px; height: 18px; background: var(--background-modifier-border); margin: 0 4px; }
+
+/* Groupes hors tableau */
+.index-coffre div.index-coffre-group { cursor: pointer; padding: 14px 4px 6px; font-weight: 600; border-bottom: 1px solid var(--background-modifier-border); margin-bottom: 8px; }
+.index-coffre div.index-coffre-group .index-coffre-icon { margin-right: 6px; }
+
+/* Vue Liste */
+.index-coffre .index-coffre-list { display: flex; flex-direction: column; }
+.index-coffre .index-coffre-item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-bottom: 1px solid var(--background-modifier-border); cursor: pointer; font-size: var(--font-ui-small); min-width: 0; }
+.index-coffre .index-coffre-item:hover { background: var(--background-modifier-hover); }
+.index-coffre .index-coffre-item.is-open { background: var(--background-secondary); }
+.index-coffre .index-coffre-item-name { font-weight: 500; white-space: nowrap; }
+.index-coffre .index-coffre-item-name a.internal-link { text-decoration: none; color: var(--text-normal); }
+.index-coffre .index-coffre-item-resume { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.index-coffre .index-coffre-item-folder { color: var(--text-faint); font-size: var(--font-ui-smaller); white-space: nowrap; }
+.index-coffre div.index-coffre-detail { background: var(--background-secondary); padding: 12px 16px 16px 36px; border-bottom: 1px solid var(--background-modifier-border); }
+
+/* Vue Galerie */
+.index-coffre .index-coffre-gallery { display: grid; gap: 12px; margin-bottom: 12px; }
+.index-coffre .index-coffre-gallery.is-petite { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.index-coffre .index-coffre-gallery.is-moyenne { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.index-coffre .index-coffre-gallery.is-grande { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.index-coffre .index-coffre-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary-alt); cursor: pointer; min-width: 0; }
+.index-coffre .index-coffre-card:hover { border-color: var(--text-faint); }
+.index-coffre .index-coffre-card.is-open { border-color: var(--interactive-accent); }
+.index-coffre .index-coffre-card-top { display: flex; align-items: center; justify-content: space-between; }
+.index-coffre .index-coffre-card-icon svg { width: 20px; height: 20px; }
+.index-coffre .index-coffre-card-title { font-weight: 600; overflow-wrap: anywhere; }
+.index-coffre .index-coffre-card-title a.internal-link { text-decoration: none; color: var(--text-normal); }
+.index-coffre .index-coffre-card-resume { color: var(--text-muted); font-size: var(--font-ui-small); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.index-coffre .is-petite .index-coffre-card-resume { -webkit-line-clamp: 2; }
+.index-coffre .is-grande .index-coffre-card-resume { -webkit-line-clamp: 6; }
+.index-coffre .index-coffre-card-foot { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: auto; }
+.index-coffre .index-coffre-card-detail { grid-column: 1 / -1; border-radius: 8px; border-bottom: none; }

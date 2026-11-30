@@ -936,9 +936,11 @@ async function buildIndexData(app, options) {
   const env = createEnv(app, options);
   const otherFiles = env.files
     .filter((f) => f.extension !== "md" && f.extension !== "base")
-    .map((f) => ({ path: f.path, name: f.basename, extension: f.extension }))
+    .map((f) => ({ path: f.path, name: f.basename, extension: f.extension, backlinks: env.backlinks.get(f.path) || [] }))
     .sort((a, b) => comparePaths(a.path, b.path));
-  return { notes: collectNotes(app, env), bases: await collectBases(app, env), otherFiles, fileCount: env.files.length };
+  const bases = await collectBases(app, env);
+  for (const b of bases) b.backlinks = env.backlinks.get(b.path) || [];
+  return { notes: collectNotes(app, env), bases, otherFiles, fileCount: env.files.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -955,7 +957,7 @@ function formatDate(d) {
 const FORMATS = {
   gdoc: "Google Doc", gsheet: "Google Sheet", gslides: "Google Slides", gform: "Google Form", gdraw: "Google Drawing",
   pdf: "PDF", png: "Image", jpg: "Image", jpeg: "Image", gif: "Image", webp: "Image", svg: "Image", heic: "Image",
-  canvas: "Canvas", mp4: "Vidéo", mov: "Vidéo", webm: "Vidéo", mp3: "Audio", m4a: "Audio", wav: "Audio", json: "JSON"
+  canvas: "Canvas", url: "Lien web", webloc: "Lien web", mp4: "Vidéo", mov: "Vidéo", webm: "Vidéo", mp3: "Audio", m4a: "Audio", wav: "Audio", json: "JSON"
 };
 function formatOf(ext) {
   const e = String(ext || "").toLowerCase();
@@ -999,10 +1001,10 @@ function buildJson(data, now) {
       liens_absents: n.missingLinks,
       retroliens: n.backlinks
     })),
-    autres_fichiers: data.otherFiles.map((f) => ({ chemin: f.path, nom: f.name, dossier: folderOf(f.path), format: formatOf(f.extension) })),
+    autres_fichiers: data.otherFiles.map((f) => ({ chemin: f.path, nom: f.name, dossier: folderOf(f.path), format: formatOf(f.extension), retroliens: f.backlinks })),
     liens_absents: [...missing.entries()].sort((a, b) => comparePaths(a[0], b[0])).map(([lien, cite]) => ({ lien, cite_dans: cite })),
     bases: data.bases.map((b) => {
-      const base = { chemin: b.path, nom: b.name, filtres: b.filters || "" };
+      const base = { chemin: b.path, nom: b.name, dossier: folderOf(b.path), filtres: b.filters || "", retroliens: b.backlinks || [] };
       if (b.error) return Object.assign(base, { erreur: b.error, vues: [] });
       if (b.unsupported) return Object.assign(base, { non_calcule: b.unsupported, vues: [] });
       base.vues = b.views.map((v) => {
@@ -1037,7 +1039,7 @@ function withoutDate(text) {
 // ---------------------------------------------------------------------------
 
 const BLOCK = "index-coffre";
-const VIEWER_CONTENT = `# Index du coffre\n\n> Affichage du fichier « ${JSON_PATH} », tenu à jour automatiquement par le module « Index du coffre ». Ne pas modifier à la main.\n\n\`\`\`${BLOCK}\n\`\`\`\n`;
+const VIEWER_CONTENT = `---\ncssclasses:\n  - index-coffre-page\n---\n\n> Affichage du fichier « ${JSON_PATH} », tenu à jour automatiquement par le module « Index du coffre ». Ne pas modifier à la main.\n\n\`\`\`${BLOCK}\n\`\`\`\n`;
 const VIEW_TYPES = { table: "Table", cards: "Cartes", list: "Liste", kanban: "Kanban", map: "Carte" };
 
 function labelOf(path) {
@@ -1054,28 +1056,133 @@ function propText(v) {
   return String(v);
 }
 
+// Une ligne du tableau unique : note, fichier, Base ou lien absent.
+function buildRows(d) {
+  const rows = [];
+  for (const n of d.notes || []) {
+    const p = n.proprietes || {};
+    rows.push({
+      chemin: n.chemin, nom: labelOf(n.chemin), type: "Note", dossier: n.dossier || "",
+      statut: propText(p.statut), tags: (n.tags || []).join(", "),
+      resume: propText(p.resume !== undefined ? p.resume : p["résumé"]),
+      liens: n.liens_sortants || [], retroliens: n.retroliens || [], lien: true
+    });
+  }
+  for (const f of d.autres_fichiers || []) {
+    rows.push({ chemin: f.chemin, nom: labelOf(f.chemin), type: f.format || "Fichier", dossier: f.dossier || "", statut: "", tags: "", resume: "", liens: [], retroliens: f.retroliens || [], lien: true });
+  }
+  for (const b of d.bases || []) {
+    let resume;
+    if (b.erreur) resume = `Base illisible : ${b.erreur}`;
+    else if (b.non_calcule) resume = `Non calculée : ${b.non_calcule}`;
+    else resume = (b.vues || []).map((v) => {
+      const n = v.non_calcule ? "non calculé" : v.tous_les_fichiers ? `tous les fichiers (${v.nombre})` : `${v.nombre} fichiers`;
+      return `${v.nom || "Vue"} (${VIEW_TYPES[v.affichage] || v.affichage || "?"}) : ${n}`;
+    }).join(" · ");
+    if (b.filtres) resume = `Filtres : ${b.filtres} · ${resume}`;
+    rows.push({ chemin: b.chemin, nom: b.nom, type: "Base", dossier: folderOf(b.chemin), statut: "", tags: "", resume, liens: [], retroliens: b.retroliens || [], lien: true });
+  }
+  for (const m of d.liens_absents || []) {
+    rows.push({ chemin: null, nom: m.lien, type: "Lien absent", dossier: "", statut: "", tags: "", resume: "Page citée mais pas encore créée", liens: [], retroliens: m.cite_dans || [], lien: false });
+  }
+  return rows;
+}
+
+const COLUMNS = [
+  { key: "nom", label: "Nom" },
+  { key: "type", label: "Type" },
+  { key: "dossier", label: "Dossier" },
+  { key: "statut", label: "Statut" },
+  { key: "tags", label: "Tags" },
+  { key: "resume", label: "Résumé" },
+  { key: "liens", label: "Liens sortants" },
+  { key: "retroliens", label: "Rétroliens" }
+];
+
+function sortValue(row, key) {
+  const v = row[key];
+  if (Array.isArray(v)) return v.length;
+  if (key === "dossier") return folderLabel(v).toLowerCase();
+  return String(v || "").toLowerCase();
+}
+
+const TYPE_ICONS = {
+  "Note": "file-text", "Base": "database", "Canvas": "layout-dashboard", "Google Doc": "file-type", "Google Sheet": "table",
+  "Google Slides": "presentation", "Google Form": "list-checks", "Google Drawing": "pencil", "PDF": "file", "Image": "image",
+  "Vidéo": "film", "Audio": "music", "Lien web": "link", "Lien absent": "file-question"
+};
+const GROUPS = [
+  { key: "", label: "Aucun" },
+  { key: "type", label: "Type" },
+  { key: "dossier", label: "Dossier" },
+  { key: "statut", label: "Statut" }
+];
+const DEFAULT_STATE = { search: "", types: [], dossier: "", statut: "", sortKey: "dossier", sortDir: 1, groupKey: "", open: null, collapsed: [], viewType: "tableau", cardSize: "moyenne" };
+const VIEWS = [
+  { key: "tableau", label: "Tableau", icon: "table" },
+  { key: "liste", label: "Liste", icon: "list" },
+  { key: "galerie", label: "Galerie", icon: "layout-grid" }
+];
+const CARD_SIZES = [
+  { key: "petite", label: "Petites cartes" },
+  { key: "moyenne", label: "Cartes moyennes" },
+  { key: "grande", label: "Grandes cartes" }
+];
+
+function topFolder(r) {
+  if (!r.chemin) return "";
+  return r.dossier ? r.dossier.split("/")[0] : "Racine";
+}
+function groupValue(r, key) {
+  if (key === "dossier") return topFolder(r) || "Sans dossier";
+  if (key === "statut") return r.statut || "Sans statut";
+  if (key === "type") return r.type;
+  return "";
+}
+function fmText(v) {
+  if (v === null || v === undefined) return "";
+  if (Array.isArray(v)) return v.map(fmText).join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+// Valeur saisie → valeur de propriété, en gardant la forme d'origine (liste, nombre, booléen).
+function parseInput(text, previous) {
+  const t = String(text).trim();
+  if (Array.isArray(previous)) return t ? t.split(",").map((x) => x.trim()).filter(Boolean) : [];
+  if (typeof previous === "number" && t !== "" && !isNaN(Number(t))) return Number(t);
+  if (typeof previous === "boolean") return /^(true|vrai|oui|1)$/i.test(t);
+  return t;
+}
+
 class IndexRender extends obsidian.MarkdownRenderChild {
   constructor(el, plugin, sourcePath) {
     super(el);
     this.plugin = plugin;
     this.sourcePath = sourcePath;
+    if (!plugin.viewState) plugin.viewState = Object.assign({}, DEFAULT_STATE);
+    plugin.viewState = Object.assign({}, DEFAULT_STATE, plugin.viewState);
+    this.state = plugin.viewState;
+    this.rows = [];
   }
   onload() {
     const vault = this.plugin.app.vault;
     const onChange = (f) => {
-      if (f && f.path === JSON_PATH) this.render();
+      if (f && f.path === JSON_PATH) this.load();
     };
     this.registerEvent(vault.on("modify", onChange));
     this.registerEvent(vault.on("create", onChange));
-    this.render();
+    this.load();
   }
-  link(parent, path) {
-    const app = this.plugin.app;
-    const a = parent.createEl("a", { cls: "internal-link", text: labelOf(path), href: path });
+  get app() {
+    return this.plugin.app;
+  }
+  link(parent, path, text) {
+    const a = parent.createEl("a", { cls: "internal-link", text: text || labelOf(path), href: path });
     a.setAttr("data-href", path);
     a.addEventListener("click", (e) => {
       e.preventDefault();
-      app.workspace.openLinkText(path, this.sourcePath, obsidian.Keymap.isModEvent(e));
+      e.stopPropagation();
+      this.app.workspace.openLinkText(path, this.sourcePath, obsidian.Keymap.isModEvent(e));
     });
     return a;
   }
@@ -1085,97 +1192,413 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       this.link(parent, p);
     });
   }
-  table(parent, headers, rows) {
-    const wrap = parent.createDiv({ cls: "index-coffre-scroll" });
-    const t = wrap.createEl("table", { cls: "index-coffre-table" });
-    const hr = t.createEl("thead").createEl("tr");
-    headers.forEach((h) => hr.createEl("th", { text: h }));
-    const body = t.createEl("tbody");
-    for (const row of rows) {
-      const tr = body.createEl("tr");
-      for (const cell of row) {
-        const td = tr.createEl("td");
-        if (typeof cell === "function") cell(td);
-        else if (cell !== null && cell !== undefined) td.setText(String(cell));
-      }
-    }
+  icon(parent, name, cls) {
+    const span = parent.createSpan({ cls: cls || "index-coffre-icon" });
+    try {
+      obsidian.setIcon(span, name);
+    } catch (err) {}
+    return span;
   }
-  async render() {
+  async load() {
     const el = this.containerEl;
-    const vault = this.plugin.app.vault;
-    el.empty();
+    const file = this.app.vault.getAbstractFileByPath(JSON_PATH);
     el.addClass("index-coffre");
-    const file = vault.getAbstractFileByPath(JSON_PATH);
     if (!(file instanceof obsidian.TFile)) {
+      el.empty();
       el.createEl("p", { text: `« ${JSON_PATH} » n'existe pas encore. Lance la commande « Mettre à jour l'index maintenant ».` });
       return;
     }
-    let d;
     try {
-      d = JSON.parse(await vault.read(file));
+      this.data = JSON.parse(await this.app.vault.read(file));
     } catch (err) {
+      el.empty();
       el.createEl("p", { text: `Impossible de lire « ${JSON_PATH} » : ${err && err.message ? err.message : err}` });
       return;
     }
-    const t = d.totaux || {};
-    el.createEl("p", { cls: "index-coffre-meta", text: `Mis à jour : ${d.mis_a_jour || "?"} · ${t.notes || 0} notes · ${t.autres_fichiers || 0} autres fichiers · ${t.bases || 0} bases` });
+    this.rows = buildRows(this.data);
+    // Ne pas reconstruire pendant une saisie dans le panneau de propriétés.
+    if (el.contains(document.activeElement) && document.activeElement.closest(".index-coffre-detail")) {
+      this.pending = true;
+      return;
+    }
+    this.renderAll();
+  }
+  filtered() {
+    const s = this.state;
+    const q = s.search.trim().toLowerCase();
+    let rows = this.rows.filter((r) => {
+      if (s.types.length && !s.types.includes(r.type)) return false;
+      if (s.dossier && topFolder(r) !== s.dossier) return false;
+      if (s.statut && r.statut !== s.statut) return false;
+      if (q && ![r.nom, r.chemin || "", r.type, r.dossier, r.statut, r.tags, r.resume].join(" ").toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const k = s.sortKey;
+    return rows.slice().sort((a, b) => {
+      const va = sortValue(a, k);
+      const vb = sortValue(b, k);
+      if (va < vb) return -s.sortDir;
+      if (va > vb) return s.sortDir;
+      const na = a.nom.toLowerCase();
+      const nb = b.nom.toLowerCase();
+      return na < nb ? -1 : na > nb ? 1 : 0;
+    });
+  }
+  menuAt(evt, build) {
+    const menu = new obsidian.Menu();
+    build(menu);
+    menu.showAtMouseEvent(evt);
+  }
+  toolButton(parent, icon, label, active, onClick) {
+    const b = parent.createEl("button", { cls: `index-coffre-tool${active ? " is-active" : ""}` });
+    this.icon(b, icon);
+    b.createSpan({ text: label });
+    b.addEventListener("click", onClick);
+    return b;
+  }
+  renderAll() {
+    const el = this.containerEl;
+    const s = this.state;
+    this.pending = false;
+    this.plugin.saveViewState();
+    el.empty();
+    const t = this.data.totaux || {};
+    el.createEl("p", { cls: "index-coffre-meta", text: `Mis à jour : ${this.data.mis_a_jour || "?"} · ${t.notes || 0} notes · ${t.autres_fichiers || 0} autres fichiers · ${t.bases || 0} bases` });
 
-    // Notes
-    const notes = d.notes || [];
-    const core = new Set(["type", "statut", "resume", "résumé"]);
-    const hasOther = notes.some((n) => Object.keys(n.proprietes || {}).some((k) => !core.has(k)));
-    el.createEl("h2", { text: `Notes (${notes.length})` });
-    const headers = ["Note", "Dossier", "Type", "Statut", "Tags", "Résumé"];
-    if (hasOther) headers.push("Autres propriétés");
-    headers.push("Liens sortants", "Rétroliens");
-    this.table(el, headers, notes.map((n) => {
-      const p = n.proprietes || {};
-      const row = [
-        (td) => this.link(td, n.chemin),
-        folderLabel(n.dossier),
-        propText(p.type),
-        propText(p.statut),
-        (n.tags || []).join(", "),
-        propText(p.resume !== undefined ? p.resume : p["résumé"])
-      ];
-      if (hasOther) row.push(Object.keys(p).filter((k) => !core.has(k)).map((k) => `${k}: ${propText(p[k])}`).join(", "));
-      row.push((td) => this.links(td, n.liens_sortants), (td) => this.links(td, n.retroliens));
-      return row;
-    }));
+    const bar = el.createDiv({ cls: "index-coffre-bar" });
+    const nFilters = s.types.length + (s.dossier ? 1 : 0) + (s.statut ? 1 : 0);
+    const sortLabel = (COLUMNS.find((c) => c.key === s.sortKey) || COLUMNS[0]).label;
+    const groupLabel = (GROUPS.find((g) => g.key === s.groupKey) || GROUPS[0]).label;
 
-    // Autres fichiers
-    const others = d.autres_fichiers || [];
-    el.createEl("h2", { text: `Autres fichiers (${others.length})` });
-    this.table(el, ["Fichier", "Dossier", "Format"], others.map((f) => [(td) => this.link(td, f.chemin), folderLabel(f.dossier), f.format]));
-
-    // Liens absents
-    const missing = d.liens_absents || [];
-    el.createEl("h2", { text: `Liens absents (${missing.length})` });
-    this.table(el, ["Lien", "Cité dans"], missing.length ? missing.map((m) => [m.lien, (td) => this.links(td, m.cite_dans)]) : [["(aucun)", ""]]);
-
-    // Bases
-    const bases = d.bases || [];
-    el.createEl("h2", { text: `Bases (${bases.length})` });
-    const rows = [];
-    for (const b of bases) {
-      const baseCell = (td) => this.link(td, b.chemin);
-      if (b.erreur || b.non_calcule) {
-        rows.push([baseCell, "", "", b.filtres || "Aucun", b.erreur ? `Base illisible : ${b.erreur}` : `Non calculé : ${b.non_calcule}`]);
-        continue;
+    const view = VIEWS.find((v) => v.key === s.viewType) || VIEWS[0];
+    this.toolButton(bar, view.icon, view.key === "galerie" ? `Galerie · ${(CARD_SIZES.find((c) => c.key === s.cardSize) || CARD_SIZES[1]).label.toLowerCase()}` : view.label, false, (evt) => this.menuAt(evt, (menu) => {
+      VIEWS.forEach((v) => menu.addItem((it) => it.setTitle(v.label).setIcon(v.icon).setChecked(s.viewType === v.key).onClick(() => {
+        s.viewType = v.key;
+        this.renderAll();
+      })));
+      if (s.viewType === "galerie") {
+        menu.addSeparator();
+        CARD_SIZES.forEach((c) => menu.addItem((it) => it.setTitle(c.label).setChecked(s.cardSize === c.key).onClick(() => {
+          s.cardSize = c.key;
+          this.renderAll();
+        })));
       }
-      for (const v of b.vues || []) {
-        const filters = [b.filtres, v.filtres].filter(Boolean).join(" && ") || "Aucun";
-        let files;
-        if (v.non_calcule) files = `Non calculé : ${v.non_calcule}`;
-        else if (v.tous_les_fichiers) files = `Tous les fichiers du coffre (${v.nombre})`;
-        else files = (td) => {
-          td.appendText(`${v.nombre} : `);
-          this.links(td, v.fichiers);
-        };
-        rows.push([baseCell, v.nom, VIEW_TYPES[v.affichage] || v.affichage, filters, files]);
+    }));
+    bar.createDiv({ cls: "index-coffre-sep" });
+    this.toolButton(bar, "filter", nFilters ? `Filtré par (${nFilters})` : "Filtrer par", nFilters > 0, (evt) => this.menuAt(evt, (menu) => {
+      const types = [...new Set(this.rows.map((r) => r.type))].sort();
+      types.forEach((type) => menu.addItem((it) => it.setTitle(`Type : ${type}`).setIcon(TYPE_ICONS[type] || "file").setChecked(s.types.includes(type)).onClick(() => {
+        s.types = s.types.includes(type) ? s.types.filter((x) => x !== type) : s.types.concat(type);
+        this.renderAll();
+      })));
+      menu.addSeparator();
+      [...new Set(this.rows.map(topFolder).filter(Boolean))].sort().forEach((f) => menu.addItem((it) => it.setTitle(`Dossier : ${f}`).setIcon("folder").setChecked(s.dossier === f).onClick(() => {
+        s.dossier = s.dossier === f ? "" : f;
+        this.renderAll();
+      })));
+      const statuts = [...new Set(this.rows.map((r) => r.statut).filter(Boolean))].sort();
+      if (statuts.length) menu.addSeparator();
+      statuts.forEach((v) => menu.addItem((it) => it.setTitle(`Statut : ${v}`).setIcon("circle-dot").setChecked(s.statut === v).onClick(() => {
+        s.statut = s.statut === v ? "" : v;
+        this.renderAll();
+      })));
+      if (nFilters) {
+        menu.addSeparator();
+        menu.addItem((it) => it.setTitle("Effacer les filtres").setIcon("x").onClick(() => {
+          Object.assign(s, { types: [], dossier: "", statut: "" });
+          this.renderAll();
+        }));
+      }
+    }));
+    this.toolButton(bar, s.sortDir === 1 ? "arrow-up-narrow-wide" : "arrow-down-wide-narrow", `Trié par ${sortLabel}`, false, (evt) => this.menuAt(evt, (menu) => {
+      COLUMNS.forEach((c) => menu.addItem((it) => it.setTitle(c.label).setChecked(s.sortKey === c.key).onClick(() => {
+        s.sortKey = c.key;
+        this.renderAll();
+      })));
+      menu.addSeparator();
+      menu.addItem((it) => it.setTitle("Croissant").setIcon("arrow-up").setChecked(s.sortDir === 1).onClick(() => {
+        s.sortDir = 1;
+        this.renderAll();
+      }));
+      menu.addItem((it) => it.setTitle("Décroissant").setIcon("arrow-down").setChecked(s.sortDir === -1).onClick(() => {
+        s.sortDir = -1;
+        this.renderAll();
+      }));
+    }));
+    this.toolButton(bar, "layers", s.groupKey ? `Groupé par ${groupLabel}` : "Grouper par", !!s.groupKey, (evt) => this.menuAt(evt, (menu) => {
+      GROUPS.forEach((g) => menu.addItem((it) => it.setTitle(g.label).setChecked(s.groupKey === g.key).onClick(() => {
+        s.groupKey = g.key;
+        s.collapsed = [];
+        this.renderAll();
+      })));
+    }));
+    const search = bar.createEl("input", { type: "search", cls: "index-coffre-search", attr: { placeholder: "Rechercher…" } });
+    search.value = s.search;
+    search.addEventListener("input", () => {
+      s.search = search.value;
+      this.renderTable();
+    });
+
+    // Filtres actifs, retirables d'un clic.
+    if (nFilters) {
+      const chips = el.createDiv({ cls: "index-coffre-chips" });
+      const chip = (text, remove) => {
+        const c = chips.createEl("button", { cls: "index-coffre-chip is-active" });
+        c.createSpan({ text });
+        this.icon(c, "x");
+        c.addEventListener("click", () => {
+          remove();
+          this.renderAll();
+        });
+      };
+      s.types.forEach((type) => chip(`Type : ${type}`, () => (s.types = s.types.filter((x) => x !== type))));
+      if (s.dossier) chip(`Dossier : ${s.dossier}`, () => (s.dossier = ""));
+      if (s.statut) chip(`Statut : ${s.statut}`, () => (s.statut = ""));
+    }
+
+    this.countEl = el.createEl("p", { cls: "index-coffre-meta" });
+    this.tableWrap = el.createDiv({ cls: "index-coffre-scroll" });
+    this.renderTable();
+  }
+  groupsOf(rows) {
+    const s = this.state;
+    if (!s.groupKey) return [{ name: null, rows }];
+    const groups = new Map();
+    rows.forEach((r) => {
+      const g = groupValue(r, s.groupKey);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(r);
+    });
+    return [...groups.keys()].sort().map((g) => ({ name: g, rows: groups.get(g) }));
+  }
+  groupHeader(parent, g, tag, colspan) {
+    const s = this.state;
+    const closed = s.collapsed.includes(g.name);
+    let target;
+    let head;
+    if (tag === "tr") {
+      head = parent.createEl("tr", { cls: "index-coffre-group" });
+      target = head.createEl("td", { attr: { colspan: String(colspan) } });
+    } else {
+      head = parent.createDiv({ cls: "index-coffre-group" });
+      target = head;
+    }
+    this.icon(target, closed ? "chevron-right" : "chevron-down");
+    if (s.groupKey === "type") this.icon(target, TYPE_ICONS[g.name] || "file");
+    target.createSpan({ cls: "index-coffre-group-name", text: g.name });
+    target.createSpan({ cls: "index-coffre-group-count", text: String(g.rows.length) });
+    head.addEventListener("click", () => {
+      s.collapsed = closed ? s.collapsed.filter((x) => x !== g.name) : s.collapsed.concat(g.name);
+      this.renderTable();
+    });
+    return closed;
+  }
+  toggleOpen(r) {
+    const s = this.state;
+    s.open = s.open === this.rowKey(r) ? null : this.rowKey(r);
+    this.renderTable();
+  }
+  renderTable() {
+    const s = this.state;
+    const rows = this.filtered();
+    this.countEl.setText(`${rows.length} élément${rows.length > 1 ? "s" : ""} sur ${this.rows.length}`);
+    const wrap = this.tableWrap;
+    wrap.empty();
+    if (!rows.length) {
+      wrap.createEl("p", { cls: "index-coffre-meta", text: "Aucun élément ne correspond." });
+      return;
+    }
+    const groups = this.groupsOf(rows);
+    if (s.viewType === "liste") return this.renderList(wrap, groups);
+    if (s.viewType === "galerie") return this.renderGallery(wrap, groups);
+    const table = wrap.createEl("table", { cls: "index-coffre-table" });
+    const hr = table.createEl("thead").createEl("tr");
+    for (const col of COLUMNS) {
+      const th = hr.createEl("th", { cls: "index-coffre-sortable" });
+      th.createSpan({ text: col.label });
+      if (s.sortKey === col.key) this.icon(th, s.sortDir === 1 ? "arrow-up" : "arrow-down", "index-coffre-icon index-coffre-sort-icon");
+      th.addEventListener("click", () => {
+        if (s.sortKey === col.key) s.sortDir = -s.sortDir;
+        else {
+          s.sortKey = col.key;
+          s.sortDir = 1;
+        }
+        this.plugin.saveViewState();
+        this.renderAll();
+      });
+    }
+    const body = table.createEl("tbody");
+    for (const g of groups) {
+      if (g.name !== null && this.groupHeader(body, g, "tr", COLUMNS.length)) continue;
+      g.rows.forEach((r) => this.renderRow(body, r));
+    }
+  }
+  renderList(wrap, groups) {
+    const s = this.state;
+    const list = wrap.createDiv({ cls: "index-coffre-list" });
+    for (const g of groups) {
+      if (g.name !== null && this.groupHeader(list, g, "div")) continue;
+      for (const r of g.rows) {
+        const open = s.open === this.rowKey(r);
+        const item = list.createDiv({ cls: `index-coffre-item${open ? " is-open" : ""}` });
+        this.icon(item, TYPE_ICONS[r.type] || "file");
+        const name = item.createSpan({ cls: "index-coffre-item-name" });
+        if (r.lien && r.chemin) this.link(name, r.chemin, r.nom);
+        else name.createSpan({ cls: "index-coffre-missing", text: r.nom });
+        if (r.statut) item.createSpan({ cls: "index-coffre-pill", text: r.statut });
+        item.createSpan({ cls: "index-coffre-item-resume", text: r.resume });
+        item.createSpan({ cls: "index-coffre-type", text: r.type });
+        item.createSpan({ cls: "index-coffre-item-folder", text: r.chemin ? folderLabel(r.dossier) : "" });
+        item.addEventListener("click", (e) => {
+          if (e.target && e.target.closest && e.target.closest("a")) return;
+          this.toggleOpen(r);
+        });
+        if (open) this.renderDetail(list.createDiv({ cls: "index-coffre-detail" }), r);
       }
     }
-    this.table(el, ["Base", "Vue", "Affichage", "Filtres", "Fichiers"], rows);
+  }
+  renderGallery(wrap, groups) {
+    const s = this.state;
+    for (const g of groups) {
+      if (g.name !== null && this.groupHeader(wrap, g, "div")) continue;
+      const grid = wrap.createDiv({ cls: `index-coffre-gallery is-${s.cardSize || "moyenne"}` });
+      for (const r of g.rows) {
+        const open = s.open === this.rowKey(r);
+        const card = grid.createDiv({ cls: `index-coffre-card${open ? " is-open" : ""}` });
+        const top = card.createDiv({ cls: "index-coffre-card-top" });
+        this.icon(top, TYPE_ICONS[r.type] || "file", "index-coffre-icon index-coffre-card-icon");
+        top.createSpan({ cls: "index-coffre-type", text: r.type });
+        const title = card.createDiv({ cls: "index-coffre-card-title" });
+        if (r.lien && r.chemin) this.link(title, r.chemin, r.nom);
+        else title.createSpan({ cls: "index-coffre-missing", text: r.nom });
+        if (r.resume) card.createDiv({ cls: "index-coffre-card-resume", text: r.resume });
+        const foot = card.createDiv({ cls: "index-coffre-card-foot" });
+        if (r.statut) foot.createSpan({ cls: "index-coffre-pill", text: r.statut });
+        if (r.chemin) foot.createSpan({ cls: "index-coffre-item-folder", text: folderLabel(r.dossier) });
+        if (r.liens.length || r.retroliens.length) foot.createSpan({ cls: "index-coffre-item-folder", text: `${r.liens.length} lien${r.liens.length > 1 ? "s" : ""} · ${r.retroliens.length} rétrolien${r.retroliens.length > 1 ? "s" : ""}` });
+        card.addEventListener("click", (e) => {
+          if (e.target && e.target.closest && e.target.closest("a")) return;
+          this.toggleOpen(r);
+        });
+        if (open) this.renderDetail(grid.createDiv({ cls: "index-coffre-detail index-coffre-card-detail" }), r);
+      }
+    }
+  }
+  rowKey(r) {
+    return r.chemin || `absent:${r.nom}`;
+  }
+  renderRow(body, r) {
+    const s = this.state;
+    const open = s.open === this.rowKey(r);
+    const tr = body.createEl("tr", { cls: `index-coffre-row${open ? " is-open" : ""}` });
+    const name = tr.createEl("td", { cls: "index-coffre-name" });
+    this.icon(name, TYPE_ICONS[r.type] || "file");
+    if (r.lien && r.chemin) this.link(name, r.chemin, r.nom);
+    else name.createSpan({ cls: "index-coffre-missing", text: r.nom });
+    tr.createEl("td").createSpan({ cls: "index-coffre-type", text: r.type });
+    tr.createEl("td", { cls: "index-coffre-nowrap", text: r.chemin ? folderLabel(r.dossier) : "" });
+    const st = tr.createEl("td");
+    if (r.statut) st.createSpan({ cls: "index-coffre-pill", text: r.statut });
+    tr.createEl("td", { text: r.tags });
+    tr.createEl("td", { cls: "index-coffre-resume", text: r.resume });
+    this.links(tr.createEl("td"), r.liens);
+    this.links(tr.createEl("td"), r.retroliens);
+    tr.addEventListener("click", (e) => {
+      if (e.target && e.target.closest && e.target.closest("a")) return;
+      this.toggleOpen(r);
+    });
+    if (open) {
+      const dtr = body.createEl("tr", { cls: "index-coffre-detail-row" });
+      this.renderDetail(dtr.createEl("td", { cls: "index-coffre-detail", attr: { colspan: String(COLUMNS.length) } }), r);
+    }
+  }
+  renderDetail(td, r) {
+    const file = r.chemin ? this.app.vault.getAbstractFileByPath(r.chemin) : null;
+    const grid = td.createDiv({ cls: "index-coffre-props" });
+    const line = (label, fill) => {
+      const k = grid.createDiv({ cls: "index-coffre-prop-key", text: label });
+      const v = grid.createDiv({ cls: "index-coffre-prop-value" });
+      fill(v);
+      return k;
+    };
+    line("Chemin", (v) => v.setText(r.chemin || "Page pas encore créée"));
+    line("Type", (v) => v.setText(r.type));
+    if (!(file instanceof obsidian.TFile) || file.extension !== "md") {
+      if (r.retroliens.length) line("Rétroliens", (v) => this.links(v, r.retroliens));
+      td.createEl("p", { cls: "index-coffre-meta", text: file ? "Ce type de fichier n'a pas de propriétés modifiables." : "Crée la page pour pouvoir lui ajouter des propriétés." });
+      return;
+    }
+    const cache = this.app.metadataCache.getFileCache(file);
+    const fm = Object.assign({}, (cache && cache.frontmatter) || {});
+    delete fm.position;
+    const keys = Object.keys(fm);
+    const statuts = [...new Set(this.rows.map((x) => x.statut).filter(Boolean))].sort();
+    const listId = `index-coffre-statuts-${Math.random().toString(36).slice(2)}`;
+    const dl = td.createEl("datalist", { attr: { id: listId } });
+    statuts.forEach((v) => dl.createEl("option", { value: v }));
+    const save = async (key, value) => {
+      try {
+        await this.app.fileManager.processFrontMatter(file, (f) => {
+          if (value === undefined) delete f[key];
+          else f[key] = value;
+        });
+        new obsidian.Notice(`« ${key} » enregistré dans ${file.basename}.`);
+      } catch (err) {
+        new obsidian.Notice(`Impossible d'enregistrer : ${err && err.message ? err.message : err}`);
+      }
+    };
+    for (const key of keys) {
+      line(key, (v) => {
+        const prev = fm[key];
+        const long = key === "resume" || key === "résumé" || fmText(prev).length > 60;
+        const input = long ? v.createEl("textarea", { cls: "index-coffre-input" }) : v.createEl("input", { type: "text", cls: "index-coffre-input" });
+        input.value = fmText(prev);
+        if (key === "statut") input.setAttr("list", listId);
+        if (Array.isArray(prev)) input.setAttr("placeholder", "Valeurs séparées par des virgules");
+        const commit = () => {
+          if (input.value === fmText(prev)) return;
+          save(key, parseInput(input.value, prev));
+        };
+        input.addEventListener("blur", commit);
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !(long && e.shiftKey)) {
+            e.preventDefault();
+            input.blur();
+          }
+        });
+        const del = v.createEl("button", { cls: "index-coffre-del clickable-icon", attr: { "aria-label": `Supprimer « ${key} »` } });
+        this.icon(del, "trash-2");
+        del.addEventListener("click", () => save(key, undefined));
+      });
+    }
+    // Ajouter une propriété
+    const add = td.createDiv({ cls: "index-coffre-add" });
+    const k = add.createEl("input", { type: "text", cls: "index-coffre-input", attr: { placeholder: "Nouvelle propriété" } });
+    const v = add.createEl("input", { type: "text", cls: "index-coffre-input", attr: { placeholder: "Valeur" } });
+    const b = add.createEl("button", { text: "Ajouter" });
+    b.addEventListener("click", () => {
+      const key = k.value.trim();
+      if (!key) return;
+      save(key, v.value.trim());
+    });
+    const actions = td.createDiv({ cls: "index-coffre-actions" });
+    const open = actions.createEl("button", { cls: "mod-cta", text: "Ouvrir la note" });
+    open.addEventListener("click", () => this.app.workspace.openLinkText(file.path, this.sourcePath, false));
+    if (r.liens.length || r.retroliens.length) {
+      const rel = td.createDiv({ cls: "index-coffre-props" });
+      if (r.liens.length) {
+        rel.createDiv({ cls: "index-coffre-prop-key", text: "Liens sortants" });
+        this.links(rel.createDiv({ cls: "index-coffre-prop-value" }), r.liens);
+      }
+      if (r.retroliens.length) {
+        rel.createDiv({ cls: "index-coffre-prop-key", text: "Rétroliens" });
+        this.links(rel.createDiv({ cls: "index-coffre-prop-value" }), r.retroliens);
+      }
+    }
+    // Une mise à jour arrivée pendant la saisie est appliquée quand le panneau perd le focus.
+    td.addEventListener("focusout", () => window.setTimeout(() => {
+      if (this.pending && !td.contains(document.activeElement)) this.renderAll();
+    }, 50));
   }
 }
 
@@ -1190,6 +1613,10 @@ class VaultIndexPlugin extends obsidian.Plugin {
     this.rerun = false;
     this.indexPath = INDEX_PATH;
     this.delayMs = DELAY_MS;
+    try {
+      const saved = await this.loadData();
+      if (saved && saved.viewState) this.viewState = Object.assign({}, saved.viewState, { open: null });
+    } catch (err) {}
     this.registerMarkdownCodeBlockProcessor(BLOCK, (src, el, ctx) => {
       ctx.addChild(new IndexRender(el, this, ctx.sourcePath));
     });
@@ -1213,6 +1640,17 @@ class VaultIndexPlugin extends obsidian.Plugin {
       );
       this.schedule();
     });
+  }
+
+  // Garde la vue choisie (type, tri, filtres, groupes) d'une session à l'autre.
+  saveViewState() {
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
+      const v = Object.assign({}, this.viewState || {});
+      delete v.open;
+      this.saveData({ viewState: v }).catch((err) => console.error(LOG, err));
+    }, 500);
   }
 
   onunload() {
@@ -1265,7 +1703,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
         return false;
       }
       const written = await this.writeFile(JSON_PATH, jsonText(buildJson(data, now)), (a, b) => withoutDate(a) === withoutDate(b));
-      await this.writeFile(INDEX_PATH, VIEWER_CONTENT, (a, b) => a.includes("```" + BLOCK));
+      await this.writeFile(INDEX_PATH, VIEWER_CONTENT, (a, b) => a === b);
       if (manual) new obsidian.Notice(written ? "Index du coffre mis à jour." : "Index du coffre déjà à jour.");
       return written;
     } catch (err) {
@@ -1299,4 +1737,4 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
 module.exports = VaultIndexPlugin;
 module.exports.default = VaultIndexPlugin;
-module.exports.__internals = { INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase };
+module.exports.__internals = { buildRows, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase };
