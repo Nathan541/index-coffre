@@ -1048,7 +1048,7 @@ function withoutDate(text) {
 // ---------------------------------------------------------------------------
 
 const BLOCK = "index-coffre";
-const VIEWER_CONTENT = `---\ncssclasses:\n  - index-coffre-page\n---\n\n> Affichage du fichier « ${JSON_PATH} », tenu à jour automatiquement par le module « Index du coffre ». Ne pas modifier à la main.\n\n\`\`\`${BLOCK}\n\`\`\`\n`;
+const VIEWER_CONTENT = `---\ncssclasses:\n  - index-coffre-page\n---\n\n\`\`\`${BLOCK}\n\`\`\`\n`;
 const VIEW_TYPES = { table: "Table", cards: "Cartes", list: "Liste", kanban: "Kanban", map: "Carte" };
 
 function labelOf(path) {
@@ -1680,6 +1680,8 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.countEl.setText(`${rows.length} élément${rows.length > 1 ? "s" : ""} sur ${this.rows.length}`);
     const wrap = this.tableWrap;
     wrap.empty();
+    // Liste et galerie tiennent dans la largeur : pas de défilement horizontal.
+    wrap.toggleClass("is-fit", s.viewType === "liste" || s.viewType === "galerie");
     if (!rows.length) {
       wrap.createEl("p", { cls: "index-coffre-meta", text: "Aucun élément ne correspond." });
       return;

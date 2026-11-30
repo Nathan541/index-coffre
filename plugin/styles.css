@@ -166,3 +166,13 @@
 .index-coffre-more-panel .index-coffre-more-end { display: flex; align-items: center; color: var(--text-muted); min-width: 16px; }
 .index-coffre-more-panel .index-coffre-more-end svg, .index-coffre-more-panel .menu-item-icon svg { width: 16px; height: 16px; }
 .index-coffre-more-panel .index-coffre-more-sub .menu-item { padding-left: 32px; }
+
+/* Vraie vue liste : tout tient dans la largeur, le texte trop long est coupé par « … » */
+.index-coffre .index-coffre-scroll.is-fit { overflow-x: hidden; }
+.index-coffre .index-coffre-item { overflow: hidden; }
+.index-coffre .index-coffre-item > * { flex-shrink: 0; }
+.index-coffre .index-coffre-item .index-coffre-item-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.index-coffre .index-coffre-item .index-coffre-item-resume { flex: 1 1 0; }
+.index-coffre .index-coffre-item .index-coffre-item-folder { flex-shrink: 1; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
+.is-mobile .index-coffre .index-coffre-item .index-coffre-item-resume { display: none; }
+.is-mobile .index-coffre .index-coffre-item .index-coffre-item-name { flex: 1 1 auto; }
