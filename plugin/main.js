@@ -1387,6 +1387,12 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     });
     return closed;
   }
+  // Clic sur une ligne, une carte ou un élément : ouvre directement la page (Cmd/Ctrl = nouvel onglet).
+  openItem(r, e) {
+    const target = r.chemin || r.nom;
+    if (!target) return;
+    this.app.workspace.openLinkText(target, this.sourcePath, obsidian.Keymap.isModEvent(e));
+  }
   toggleOpen(r) {
     const s = this.state;
     s.open = s.open === this.rowKey(r) ? null : this.rowKey(r);
@@ -1496,7 +1502,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     for (const g of groups) {
       if (g.name !== null && this.groupHeader(list, g, "div")) continue;
       for (const r of g.rows) {
-        const open = s.open === this.rowKey(r);
+        const open = false;
         const selecting = !!this.plugin.selecting;
         const item = list.createDiv({ cls: `index-coffre-item${open && !selecting ? " is-open" : ""}` });
         if (selecting) this.checkbox(item, r, item);
@@ -1522,7 +1528,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       if (g.name !== null && this.groupHeader(wrap, g, "div")) continue;
       const grid = wrap.createDiv({ cls: `index-coffre-gallery is-${s.cardSize || "moyenne"}` });
       for (const r of g.rows) {
-        const open = s.open === this.rowKey(r);
+        const open = false;
         const selecting = !!this.plugin.selecting;
         const card = grid.createDiv({ cls: `index-coffre-card${open && !selecting ? " is-open" : ""}` });
         const top = card.createDiv({ cls: "index-coffre-card-top" });
@@ -1561,7 +1567,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
   onItemClick(e, r, el) {
     if (e.target && e.target.closest && e.target.closest("a, input")) return;
     if (this.plugin.selecting) this.toggleSelect(r, el);
-    else this.toggleOpen(r);
+    else this.openItem(r, e);
   }
   checkbox(parent, r, el) {
     if (!r.chemin) {
@@ -1647,7 +1653,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
   }
   renderRow(body, r) {
     const s = this.state;
-    const open = s.open === this.rowKey(r);
+    const open = false;
     const selecting = !!this.plugin.selecting;
     const tr = body.createEl("tr", { cls: `index-coffre-row${open && !selecting ? " is-open" : ""}` });
     if (selecting) this.checkbox(tr.createEl("td", { cls: "index-coffre-check-cell" }), r, tr);
