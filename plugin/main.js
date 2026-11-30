@@ -1140,7 +1140,7 @@ const GROUPS = [
   { key: "dossier", label: "Dossier" },
   { key: "statut", label: "Statut" }
 ];
-const DEFAULT_STATE = { search: "", types: [], dossier: "", statut: "", sortKey: "dossier", sortDir: 1, groupKey: "", open: null, collapsed: [], viewType: "tableau", cardSize: "moyenne", lignesFines: false };
+const DEFAULT_STATE = { search: "", types: [], dossier: "", statut: "", sortKey: "dossier", sortDir: 1, groupKey: "", open: null, collapsed: [], viewType: "tableau", cardSize: "moyenne", lignesFines: false, masques: [] };
 const DEVICE = obsidian.Platform && obsidian.Platform.isMobile ? "mobile" : "ordinateur";
 const VIEWS = [
   { key: "tableau", label: "Tableau", icon: "table" },
@@ -1348,6 +1348,14 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.icon(more, "more-horizontal");
     more.addEventListener("click", (evt) => this.menuAt(evt, (menu) => {
       menu.addItem((it) => it.setTitle(selecting ? "Terminer la sélection" : "Sélectionner").setIcon("list-checks").onClick(() => this.setSelecting(!selecting)));
+      // Propriétés affichées (tableau, liste et galerie). Le nom reste toujours visible.
+      menu.addSeparator();
+      menu.addItem((it) => it.setTitle("Propriétés affichées").setIcon("eye").setDisabled(true));
+      COLUMNS.filter((c) => c.key !== "nom").forEach((c) => menu.addItem((it) => it.setTitle(c.label).setChecked(this.shown(c.key)).onClick(() => {
+        const m = Array.isArray(s.masques) ? s.masques : [];
+        s.masques = m.includes(c.key) ? m.filter((k) => k !== c.key) : m.concat(c.key);
+        this.renderAll();
+      })));
       if (s.viewType === "tableau") {
         menu.addSeparator();
         menu.addItem((it) => it.setTitle("Lignes fines").setIcon("align-justify").setChecked(!!s.lignesFines).onClick(() => {
@@ -1569,7 +1577,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       box.checked = all;
       box.addEventListener("change", () => this.selectVisible(box.checked));
     }
-    for (const col of COLUMNS) {
+    for (const col of COLUMNS.filter((c) => this.shown(c.key))) {
       const th = hr.createEl("th", { cls: "index-coffre-sortable" });
       th.createSpan({ text: col.label });
       if (s.sortKey === col.key) this.icon(th, s.sortDir === 1 ? "arrow-up" : "arrow-down", "index-coffre-icon index-coffre-sort-icon");
@@ -1585,7 +1593,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     }
     const body = table.createEl("tbody");
     for (const g of groups) {
-      if (g.name !== null && this.groupHeader(body, g, "tr", COLUMNS.length + (selecting ? 1 : 0))) continue;
+      if (g.name !== null && this.groupHeader(body, g, "tr", COLUMNS.filter((c) => this.shown(c.key)).length + (selecting ? 1 : 0))) continue;
       g.rows.forEach((r) => this.renderRow(body, r));
     }
   }
@@ -1604,12 +1612,12 @@ class IndexRender extends obsidian.MarkdownRenderChild {
         if (r.lien && r.chemin && !selecting) this.link(name, r.chemin, r.nom);
         else if (r.chemin) name.createSpan({ text: r.nom });
         else name.createSpan({ cls: "index-coffre-missing", text: r.nom });
-        if (r.statut) item.createSpan({ cls: "index-coffre-pill", text: r.statut });
-        item.createSpan({ cls: "index-coffre-item-resume", text: r.resume });
-        item.createSpan({ cls: "index-coffre-type", text: r.type });
-        item.createSpan({ cls: "index-coffre-item-folder", text: r.chemin ? folderLabel(r.dossier) : "" });
+        if (r.statut && this.shown("statut")) item.createSpan({ cls: "index-coffre-pill", text: r.statut });
+        item.createSpan({ cls: "index-coffre-item-resume", text: this.shown("resume") ? r.resume : "" });
+        if (this.shown("type")) item.createSpan({ cls: "index-coffre-type", text: r.type });
+        if (this.shown("dossier")) item.createSpan({ cls: "index-coffre-item-folder", text: r.chemin ? folderLabel(r.dossier) : "" });
         const dk = this.shownDateKey();
-        if (r[dk]) item.createSpan({ cls: "index-coffre-item-folder index-coffre-date", text: dateLabel(r[dk]), attr: { "aria-label": `${dk === "cree" ? "Créé" : "Modifié"} le ${dateLabel(r[dk])}` } });
+        if (r[dk] && this.shown(dk)) item.createSpan({ cls: "index-coffre-item-folder index-coffre-date", text: dateLabel(r[dk]), attr: { "aria-label": `${dk === "cree" ? "Créé" : "Modifié"} le ${dateLabel(r[dk])}` } });
         item.addEventListener("click", (e) => this.onItemClick(e, r, item));
         if (open && !selecting) this.renderDetail(list.createDiv({ cls: "index-coffre-detail" }), r);
       }
@@ -1628,22 +1636,25 @@ class IndexRender extends obsidian.MarkdownRenderChild {
         const topLeft = top.createDiv({ cls: "index-coffre-card-top-left" });
         if (selecting) this.checkbox(topLeft, r, card);
         this.icon(topLeft, TYPE_ICONS[r.type] || "file", "index-coffre-icon index-coffre-card-icon");
-        top.createSpan({ cls: "index-coffre-type", text: r.type });
+        if (this.shown("type")) top.createSpan({ cls: "index-coffre-type", text: r.type });
         const title = card.createDiv({ cls: "index-coffre-card-title" });
         if (r.lien && r.chemin && !selecting) this.link(title, r.chemin, r.nom);
         else if (r.chemin) title.createSpan({ text: r.nom });
         else title.createSpan({ cls: "index-coffre-missing", text: r.nom });
-        if (r.resume) card.createDiv({ cls: "index-coffre-card-resume", text: r.resume });
+        if (r.resume && this.shown("resume")) card.createDiv({ cls: "index-coffre-card-resume", text: r.resume });
         const foot = card.createDiv({ cls: "index-coffre-card-foot" });
-        if (r.statut) foot.createSpan({ cls: "index-coffre-pill", text: r.statut });
-        if (r.chemin) foot.createSpan({ cls: "index-coffre-item-folder", text: folderLabel(r.dossier) });
+        if (r.statut && this.shown("statut")) foot.createSpan({ cls: "index-coffre-pill", text: r.statut });
+        if (r.chemin && this.shown("dossier")) foot.createSpan({ cls: "index-coffre-item-folder", text: folderLabel(r.dossier) });
         const dk = this.shownDateKey();
-        if (r[dk]) foot.createSpan({ cls: "index-coffre-item-folder index-coffre-date", text: `${dk === "cree" ? "Créé" : "Modifié"} le ${dateLabel(r[dk])}` });
-        if (r.liens.length || r.retroliens.length) foot.createSpan({ cls: "index-coffre-item-folder", text: `${r.liens.length} lien${r.liens.length > 1 ? "s" : ""} · ${r.retroliens.length} rétrolien${r.retroliens.length > 1 ? "s" : ""}` });
+        if (r[dk] && this.shown(dk)) foot.createSpan({ cls: "index-coffre-item-folder index-coffre-date", text: `${dk === "cree" ? "Créé" : "Modifié"} le ${dateLabel(r[dk])}` });
+        if ((r.liens.length || r.retroliens.length) && (this.shown("liens") || this.shown("retroliens"))) foot.createSpan({ cls: "index-coffre-item-folder", text: `${r.liens.length} lien${r.liens.length > 1 ? "s" : ""} · ${r.retroliens.length} rétrolien${r.retroliens.length > 1 ? "s" : ""}` });
         card.addEventListener("click", (e) => this.onItemClick(e, r, card));
         if (open && !selecting) this.renderDetail(grid.createDiv({ cls: "index-coffre-detail index-coffre-card-detail" }), r);
       }
     }
+  }
+  shown(key) {
+    return !(Array.isArray(this.state.masques) && this.state.masques.includes(key));
   }
   rowKey(r) {
     return r.chemin || `absent:${r.nom}`;
@@ -1755,16 +1766,19 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     if (r.lien && r.chemin && !selecting) this.link(name, r.chemin, r.nom);
     else if (r.chemin) name.createSpan({ text: r.nom });
     else name.createSpan({ cls: "index-coffre-missing", text: r.nom });
-    tr.createEl("td").createSpan({ cls: "index-coffre-type", text: r.type });
-    tr.createEl("td", { cls: "index-coffre-nowrap", text: r.chemin ? folderLabel(r.dossier) : "" });
-    const st = tr.createEl("td");
-    if (r.statut) st.createSpan({ cls: "index-coffre-pill", text: r.statut });
-    tr.createEl("td", { text: r.tags });
-    tr.createEl("td", { cls: "index-coffre-resume", text: r.resume });
-    this.links(tr.createEl("td"), r.liens);
-    this.links(tr.createEl("td"), r.retroliens);
-    tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.modifie) });
-    tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.cree) });
+    const on = (k) => this.shown(k);
+    if (on("type")) tr.createEl("td").createSpan({ cls: "index-coffre-type", text: r.type });
+    if (on("dossier")) tr.createEl("td", { cls: "index-coffre-nowrap", text: r.chemin ? folderLabel(r.dossier) : "" });
+    if (on("statut")) {
+      const st = tr.createEl("td");
+      if (r.statut) st.createSpan({ cls: "index-coffre-pill", text: r.statut });
+    }
+    if (on("tags")) tr.createEl("td", { text: r.tags });
+    if (on("resume")) tr.createEl("td", { cls: "index-coffre-resume", text: r.resume });
+    if (on("liens")) this.links(tr.createEl("td"), r.liens);
+    if (on("retroliens")) this.links(tr.createEl("td"), r.retroliens);
+    if (on("modifie")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.modifie) });
+    if (on("cree")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.cree) });
     tr.addEventListener("click", (e) => this.onItemClick(e, r, tr));
     if (open && !selecting) {
       const dtr = body.createEl("tr", { cls: "index-coffre-detail-row" });
