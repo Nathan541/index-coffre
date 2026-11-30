@@ -1141,6 +1141,7 @@ const GROUPS = [
   { key: "statut", label: "Statut" }
 ];
 const DEFAULT_STATE = { search: "", types: [], dossier: "", statut: "", sortKey: "dossier", sortDir: 1, groupKey: "", open: null, collapsed: [], viewType: "tableau", cardSize: "moyenne" };
+const DEVICE = obsidian.Platform && obsidian.Platform.isMobile ? "mobile" : "ordinateur";
 const VIEWS = [
   { key: "tableau", label: "Tableau", icon: "table" },
   { key: "liste", label: "Liste", icon: "list" },
@@ -1407,7 +1408,9 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.hbar = null;
     if (obsidian.Platform && obsidian.Platform.isMobile) return;
     const wrap = this.tableWrap;
-    const hbar = footer.createDiv({ cls: "index-coffre-hscroll", attr: { "aria-hidden": "true" } });
+    const slot = footer.createDiv({ cls: "index-coffre-hscroll-slot" });
+    const hbar = slot.createDiv({ cls: "index-coffre-hscroll", attr: { "aria-hidden": "true" } });
+    this.hslot = slot;
     const inner = hbar.createDiv({ cls: "index-coffre-hscroll-inner" });
     this.hbar = hbar;
     this.hbarInner = inner;
@@ -1427,6 +1430,16 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     wrap.addEventListener("scroll", () => {
       if (source === wrap && Math.abs(hbar.scrollLeft - wrap.scrollLeft) >= 1) hbar.scrollLeft = wrap.scrollLeft;
     });
+    // Le collage CSS ne tient pas dans tous les modes d'Obsidian : la barre est placée en position
+    // fixe, en bas de la zone visible de la note, tant que le bas du tableau est hors de l'écran.
+    if (!this.placeHooked) {
+      this.placeHooked = true;
+      const place = () => this.placeHScroll();
+      this.registerDomEvent(window, "scroll", place, { capture: true, passive: true });
+      this.registerDomEvent(window, "resize", place);
+      this.registerEvent(this.plugin.app.workspace.on("layout-change", place));
+      this.registerEvent(this.plugin.app.workspace.on("active-leaf-change", place));
+    }
     if (typeof ResizeObserver === "function") {
       this.resizeObs = new ResizeObserver(() => this.updateHScroll());
       this.resizeObs.observe(wrap);
@@ -1446,6 +1459,31 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     hbar.toggleClass("is-hidden", !overflow);
     this.hbarInner.style.width = `${wrap.scrollWidth}px`;
     hbar.scrollLeft = wrap.scrollLeft;
+    this.placeHScroll();
+  }
+  placeHScroll() {
+    const hbar = this.hbar;
+    if (!hbar || !this.tableWrap || !hbar.isConnected) return;
+    const wrap = this.tableWrap;
+    const scroller = wrap.closest(".cm-scroller, .markdown-preview-view, .markdown-reading-view");
+    const unfloat = () => {
+      if (!hbar.hasClass("is-floating")) return;
+      hbar.removeClass("is-floating");
+      hbar.style.left = hbar.style.width = hbar.style.top = "";
+    };
+    if (!scroller || hbar.hasClass("is-hidden")) return unfloat();
+    const sr = scroller.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    const h = 14;
+    const visible = sr.height > 0 && wr.width > 0 && wr.top < sr.bottom - h * 3 && wr.bottom > sr.bottom;
+    if (!visible) return unfloat();
+    const left = Math.max(wr.left, sr.left);
+    const right = Math.min(wr.right, sr.right);
+    hbar.addClass("is-floating");
+    hbar.style.left = `${left}px`;
+    hbar.style.width = `${Math.max(0, right - left)}px`;
+    hbar.style.top = `${sr.bottom - h}px`;
+    if (Math.abs(hbar.scrollLeft - wrap.scrollLeft) >= 1) hbar.scrollLeft = wrap.scrollLeft;
   }
   onunload() {
     if (this.resizeObs) this.resizeObs.disconnect();
@@ -1783,7 +1821,11 @@ class VaultIndexPlugin extends obsidian.Plugin {
     this.delayMs = DELAY_MS;
     try {
       const saved = await this.loadData();
-      if (saved && saved.viewState) this.viewState = Object.assign({}, saved.viewState, { open: null });
+      // Une vue par appareil : ordinateur et téléphone gardent chacun leur type de vue, tri, taille de cartes.
+      const views = (saved && saved.viewStates) || {};
+      const mine = views[DEVICE] || (saved && saved.viewState);
+      this.savedViews = views;
+      if (mine) this.viewState = Object.assign({}, mine, { open: null });
     } catch (err) {}
     this.registerMarkdownCodeBlockProcessor(BLOCK, (src, el, ctx) => {
       ctx.addChild(new IndexRender(el, this, ctx.sourcePath));
@@ -1817,7 +1859,8 @@ class VaultIndexPlugin extends obsidian.Plugin {
       this.saveTimer = null;
       const v = Object.assign({}, this.viewState || {});
       delete v.open;
-      this.saveData({ viewState: v }).catch((err) => console.error(LOG, err));
+      this.savedViews = Object.assign({}, this.savedViews || {}, { [DEVICE]: v });
+      this.saveData({ viewStates: this.savedViews }).catch((err) => console.error(LOG, err));
     }, 500);
   }
 

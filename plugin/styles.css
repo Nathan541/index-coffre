@@ -136,6 +136,9 @@
 .index-coffre .index-coffre-footer:empty { display: none; }
 .index-coffre .index-coffre-hscroll { overflow-x: auto; overflow-y: hidden; height: 14px; background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); }
 .index-coffre .index-coffre-hscroll.is-hidden { display: none; }
+.index-coffre .index-coffre-hscroll-slot { min-height: 0; }
+.index-coffre .index-coffre-hscroll-slot:has(.index-coffre-hscroll.is-floating) { height: 14px; }
+.index-coffre .index-coffre-hscroll.is-floating { position: fixed; z-index: 30; box-sizing: border-box; }
 .index-coffre .index-coffre-hscroll-inner { height: 1px; }
 .index-coffre .index-coffre-hscroll::-webkit-scrollbar { height: 12px; }
 .index-coffre .index-coffre-hscroll::-webkit-scrollbar-track { background: transparent; }
