@@ -1399,39 +1399,67 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     s.open = s.open === this.rowKey(r) ? null : this.rowKey(r);
     this.renderTable();
   }
-  // Barre de défilement horizontale toujours visible, synchronisée avec le tableau.
-  // Sur mobile, le tableau se fait glisser au doigt : pas de barre.
+  // Barre de défilement horizontale dessinée par le module (la barre native de macOS est masquée
+  // tant qu'on ne défile pas, et le collage CSS ne tient pas en aperçu en direct).
+  // Elle se place sous le tableau, ou en bas de la zone visible de la note quand le bas du tableau est hors écran.
   setupHScroll(footer) {
     if (this.resizeObs) this.resizeObs.disconnect();
     this.resizeObs = null;
     this.observedContent = null;
+    if (this.hbar) this.hbar.remove();
     this.hbar = null;
     if (obsidian.Platform && obsidian.Platform.isMobile) return;
     const wrap = this.tableWrap;
     const slot = footer.createDiv({ cls: "index-coffre-hscroll-slot" });
-    const hbar = slot.createDiv({ cls: "index-coffre-hscroll", attr: { "aria-hidden": "true" } });
     this.hslot = slot;
-    const inner = hbar.createDiv({ cls: "index-coffre-hscroll-inner" });
+    const hbar = slot.createDiv({ cls: "index-coffre-hbar", attr: { "aria-hidden": "true" } });
+    const thumb = hbar.createDiv({ cls: "index-coffre-hbar-thumb" });
     this.hbar = hbar;
-    this.hbarInner = inner;
+    this.hthumb = thumb;
     wrap.addClass("has-hscroll");
-    // Seul l'élément sous le pointeur (ou que l'on fait glisser) pilote l'autre : sinon les deux
-    // s'envoient des positions décalées d'une image et le défilement saute en arrière.
-    let source = wrap;
-    const own = (el) => () => (source = el);
-    for (const el of [wrap, hbar]) {
-      el.addEventListener("pointerenter", own(el));
-      el.addEventListener("pointerdown", own(el));
-      el.addEventListener("wheel", own(el), { passive: true });
-    }
-    hbar.addEventListener("scroll", () => {
-      if (source === hbar && Math.abs(wrap.scrollLeft - hbar.scrollLeft) >= 1) wrap.scrollLeft = hbar.scrollLeft;
+    wrap.addEventListener("scroll", () => this.updateThumb(), { passive: true });
+    // Glisser le curseur
+    thumb.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      thumb.setPointerCapture(e.pointerId);
+      const startX = e.clientX;
+      const startLeft = wrap.scrollLeft;
+      const move = (ev) => {
+        const track = hbar.clientWidth - thumb.offsetWidth;
+        const max = wrap.scrollWidth - wrap.clientWidth;
+        if (track > 0) wrap.scrollLeft = startLeft + ((ev.clientX - startX) * max) / track;
+      };
+      const up = () => {
+        thumb.removeEventListener("pointermove", move);
+        thumb.removeEventListener("pointerup", up);
+        thumb.removeEventListener("pointercancel", up);
+        hbar.removeClass("is-dragging");
+      };
+      hbar.addClass("is-dragging");
+      thumb.addEventListener("pointermove", move);
+      thumb.addEventListener("pointerup", up);
+      thumb.addEventListener("pointercancel", up);
     });
-    wrap.addEventListener("scroll", () => {
-      if (source === wrap && Math.abs(hbar.scrollLeft - wrap.scrollLeft) >= 1) hbar.scrollLeft = wrap.scrollLeft;
+    // Clic sur le rail : avance ou recule d'une largeur visible
+    hbar.addEventListener("click", (e) => e.stopPropagation());
+    hbar.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.target !== hbar) return;
+      const r = thumb.getBoundingClientRect();
+      wrap.scrollBy({ left: (e.clientX < r.left ? -1 : 1) * wrap.clientWidth * 0.9, behavior: "smooth" });
     });
-    // Le collage CSS ne tient pas dans tous les modes d'Obsidian : la barre est placée en position
-    // fixe, en bas de la zone visible de la note, tant que le bas du tableau est hors de l'écran.
+    // Molette ou pavé tactile au-dessus de la barre
+    hbar.addEventListener(
+      "wheel",
+      (e) => {
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (!d) return;
+        e.preventDefault();
+        wrap.scrollLeft += d;
+      },
+      { passive: false }
+    );
     if (!this.placeHooked) {
       this.placeHooked = true;
       const place = () => this.placeHScroll();
@@ -1439,11 +1467,22 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       this.registerDomEvent(window, "resize", place);
       this.registerEvent(this.plugin.app.workspace.on("layout-change", place));
       this.registerEvent(this.plugin.app.workspace.on("active-leaf-change", place));
+      this.register(() => this.hbar && this.hbar.remove());
     }
     if (typeof ResizeObserver === "function") {
       this.resizeObs = new ResizeObserver(() => this.updateHScroll());
       this.resizeObs.observe(wrap);
     }
+  }
+  updateThumb() {
+    const hbar = this.hbar;
+    const wrap = this.tableWrap;
+    if (!hbar || !wrap) return;
+    const max = wrap.scrollWidth - wrap.clientWidth;
+    const w = hbar.clientWidth;
+    const tw = Math.max(40, (w * wrap.clientWidth) / Math.max(1, wrap.scrollWidth));
+    this.hthumb.style.width = `${tw}px`;
+    this.hthumb.style.transform = `translateX(${max > 0 ? ((w - tw) * wrap.scrollLeft) / max : 0}px)`;
   }
   updateHScroll() {
     const hbar = this.hbar;
@@ -1457,33 +1496,37 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     }
     const overflow = wrap.scrollWidth > wrap.clientWidth + 1;
     hbar.toggleClass("is-hidden", !overflow);
-    this.hbarInner.style.width = `${wrap.scrollWidth}px`;
-    hbar.scrollLeft = wrap.scrollLeft;
+    this.hslot.toggleClass("is-empty", !overflow);
     this.placeHScroll();
   }
   placeHScroll() {
     const hbar = this.hbar;
-    if (!hbar || !this.tableWrap || !hbar.isConnected) return;
     const wrap = this.tableWrap;
-    const scroller = wrap.closest(".cm-scroller, .markdown-preview-view, .markdown-reading-view");
-    const unfloat = () => {
-      if (!hbar.hasClass("is-floating")) return;
+    if (!hbar || !wrap) return;
+    const scroller = wrap.isConnected ? wrap.closest(".cm-scroller, .markdown-preview-view, .markdown-reading-view") : null;
+    let float = false;
+    let sr, wr;
+    if (scroller && !hbar.hasClass("is-hidden")) {
+      sr = scroller.getBoundingClientRect();
+      wr = wrap.getBoundingClientRect();
+      float = sr.height > 0 && wr.width > 0 && wr.top < sr.bottom - 60 && wr.bottom > sr.bottom;
+    }
+    if (!float) {
+      if (hbar.parentElement !== this.hslot) this.hslot.appendChild(hbar);
       hbar.removeClass("is-floating");
       hbar.style.left = hbar.style.width = hbar.style.top = "";
-    };
-    if (!scroller || hbar.hasClass("is-hidden")) return unfloat();
-    const sr = scroller.getBoundingClientRect();
-    const wr = wrap.getBoundingClientRect();
-    const h = 14;
-    const visible = sr.height > 0 && wr.width > 0 && wr.top < sr.bottom - h * 3 && wr.bottom > sr.bottom;
-    if (!visible) return unfloat();
-    const left = Math.max(wr.left, sr.left);
-    const right = Math.min(wr.right, sr.right);
-    hbar.addClass("is-floating");
-    hbar.style.left = `${left}px`;
-    hbar.style.width = `${Math.max(0, right - left)}px`;
-    hbar.style.top = `${sr.bottom - h}px`;
-    if (Math.abs(hbar.scrollLeft - wrap.scrollLeft) >= 1) hbar.scrollLeft = wrap.scrollLeft;
+    } else {
+      // Rattachée au document pour échapper aux conteneurs d'Obsidian qui cassent la position fixe.
+      const body = wrap.ownerDocument.body;
+      if (hbar.parentElement !== body) body.appendChild(hbar);
+      const left = Math.max(wr.left, sr.left);
+      const right = Math.min(wr.right, sr.right);
+      hbar.addClass("is-floating");
+      hbar.style.left = `${left}px`;
+      hbar.style.width = `${Math.max(0, right - left)}px`;
+      hbar.style.top = `${sr.bottom - 16}px`;
+    }
+    this.updateThumb();
   }
   onunload() {
     if (this.resizeObs) this.resizeObs.disconnect();

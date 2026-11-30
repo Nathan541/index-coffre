@@ -134,16 +134,14 @@
 /* Pied collé en bas de l'écran : barre de défilement horizontale et barre de sélection */
 .index-coffre .index-coffre-footer { position: sticky; bottom: 0; z-index: 2; }
 .index-coffre .index-coffre-footer:empty { display: none; }
-.index-coffre .index-coffre-hscroll { overflow-x: auto; overflow-y: hidden; height: 14px; background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); }
-.index-coffre .index-coffre-hscroll.is-hidden { display: none; }
-.index-coffre .index-coffre-hscroll-slot { min-height: 0; }
-.index-coffre .index-coffre-hscroll-slot:has(.index-coffre-hscroll.is-floating) { height: 14px; }
-.index-coffre .index-coffre-hscroll.is-floating { position: fixed; z-index: 30; box-sizing: border-box; }
-.index-coffre .index-coffre-hscroll-inner { height: 1px; }
-.index-coffre .index-coffre-hscroll::-webkit-scrollbar { height: 12px; }
-.index-coffre .index-coffre-hscroll::-webkit-scrollbar-track { background: transparent; }
-.index-coffre .index-coffre-hscroll::-webkit-scrollbar-thumb { background: var(--background-modifier-border-hover, var(--text-faint)); border-radius: 6px; border: 3px solid var(--background-primary); }
-.index-coffre .index-coffre-hscroll::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+.index-coffre .index-coffre-hscroll-slot { height: 16px; }
+.index-coffre .index-coffre-hscroll-slot.is-empty { display: none; }
+.index-coffre-hbar { position: relative; height: 16px; background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); box-sizing: border-box; cursor: pointer; }
+.index-coffre-hbar.is-hidden { display: none; }
+.index-coffre-hbar.is-floating { position: fixed; z-index: var(--layer-popover, 30); }
+.index-coffre-hbar-thumb { position: absolute; top: 4px; left: 0; height: 7px; border-radius: 4px; background: var(--text-faint); cursor: grab; }
+.index-coffre-hbar-thumb:hover, .index-coffre-hbar.is-dragging .index-coffre-hbar-thumb { background: var(--text-muted); }
+.index-coffre-hbar.is-dragging .index-coffre-hbar-thumb { cursor: grabbing; }
 /* La barre native, en bas du tableau, fait doublon avec celle du pied */
 .index-coffre .index-coffre-scroll.has-hscroll { scrollbar-width: none; }
 .index-coffre .index-coffre-scroll.has-hscroll::-webkit-scrollbar { display: none; }
