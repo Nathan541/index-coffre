@@ -1,7 +1,7 @@
 {
   "id": "index-coffre",
   "name": "Index du coffre",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "minAppVersion": "1.10.0",
   "description": "Tient à jour « Index du coffre.json » à la racine (notes, propriétés, tags, liens, rétroliens, autres fichiers et Bases), lisible par une IA, et l'affiche en tableaux dans « Index du coffre.md ». Fonctionne sur ordinateur et sur mobile.",
   "author": "Nathan Mollet",

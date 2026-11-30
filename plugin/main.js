@@ -1140,7 +1140,7 @@ const GROUPS = [
   { key: "dossier", label: "Dossier" },
   { key: "statut", label: "Statut" }
 ];
-const DEFAULT_STATE = { search: "", types: [], dossier: "", statut: "", sortKey: "dossier", sortDir: 1, groupKey: "", open: null, collapsed: [], viewType: "tableau", cardSize: "moyenne" };
+const DEFAULT_STATE = { search: "", types: [], dossier: "", statut: "", sortKey: "dossier", sortDir: 1, groupKey: "", open: null, collapsed: [], viewType: "tableau", cardSize: "moyenne", lignesFines: false };
 const DEVICE = obsidian.Platform && obsidian.Platform.isMobile ? "mobile" : "ordinateur";
 const VIEWS = [
   { key: "tableau", label: "Tableau", icon: "table" },
@@ -1337,13 +1337,25 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       }));
     }));
     const selecting = !!this.plugin.selecting;
-    this.toolButton(bar, "list-checks", selecting ? "Terminer la sélection" : "Sélectionner", selecting, () => this.setSelecting(!selecting));
     const search = bar.createEl("input", { type: "search", cls: "index-coffre-search", attr: { placeholder: "Rechercher…" } });
     search.value = s.search;
     search.addEventListener("input", () => {
       s.search = search.value;
       this.renderTable();
     });
+    // Menu « ⋯ » : sélection multiple et options d'affichage.
+    const more = bar.createEl("button", { cls: `index-coffre-tool index-coffre-more${selecting ? " is-active" : ""}`, attr: { "aria-label": "Plus d'options" } });
+    this.icon(more, "more-horizontal");
+    more.addEventListener("click", (evt) => this.menuAt(evt, (menu) => {
+      menu.addItem((it) => it.setTitle(selecting ? "Terminer la sélection" : "Sélectionner").setIcon("list-checks").onClick(() => this.setSelecting(!selecting)));
+      if (s.viewType === "tableau") {
+        menu.addSeparator();
+        menu.addItem((it) => it.setTitle("Lignes fines").setIcon("align-justify").setChecked(!!s.lignesFines).onClick(() => {
+          s.lignesFines = !s.lignesFines;
+          this.renderAll();
+        }));
+      }
+    }));
 
     this.countEl = el.createEl("p", { cls: "index-coffre-meta" });
     this.tableWrap = el.createDiv({ cls: "index-coffre-scroll" });
@@ -1546,7 +1558,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     const groups = this.groupsOf(rows);
     if (s.viewType === "liste") return this.renderList(wrap, groups);
     if (s.viewType === "galerie") return this.renderGallery(wrap, groups);
-    const table = wrap.createEl("table", { cls: "index-coffre-table" });
+    const table = wrap.createEl("table", { cls: `index-coffre-table${s.lignesFines ? " is-fine" : ""}` });
     const hr = table.createEl("thead").createEl("tr");
     const selecting = !!this.plugin.selecting;
     if (selecting) {

@@ -1,6 +1,6 @@
 {
   "name": "index-coffre",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "description": "Module Obsidian : index Markdown du coffre (notes, liens, Bases) pour une IA.",
   "license": "MIT",

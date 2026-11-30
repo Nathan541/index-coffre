@@ -40,6 +40,9 @@
 .index-coffre td.index-coffre-nowrap { white-space: nowrap; }
 .index-coffre .index-coffre-type { font-size: var(--font-ui-smaller); padding: 1px 6px; border-radius: 4px; background: var(--background-modifier-hover); white-space: nowrap; }
 .index-coffre .index-coffre-pill { font-size: var(--font-ui-smaller); padding: 1px 8px; border-radius: 999px; background: hsla(var(--interactive-accent-hsl), 0.15); color: var(--text-normal); white-space: nowrap; }
+/* Lignes fines : une seule ligne de texte par rangée, le surplus est coupé avec « … » */
+.index-coffre table.index-coffre-table.is-fine td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; padding-top: 4px; padding-bottom: 4px; }
+.index-coffre table.index-coffre-table.is-fine td.index-coffre-resume { min-width: 0; max-width: 360px; }
 .index-coffre .index-coffre-missing { color: var(--text-faint); font-style: italic; }
 
 /* Groupes */
