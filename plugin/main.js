@@ -1424,7 +1424,10 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       }));
     }));
     const selecting = !!this.plugin.selecting;
-    const search = bar.createEl("input", { type: "search", cls: "index-coffre-search", attr: { placeholder: "Rechercher…" } });
+    // Champ de recherche avec loupe, libellé lisible par les lecteurs d'écran.
+    const searchBox = bar.createDiv({ cls: "index-coffre-search-box", attr: { role: "search" } });
+    this.icon(searchBox, "search", "index-coffre-search-icon");
+    const search = searchBox.createEl("input", { type: "search", cls: "index-coffre-search", attr: { placeholder: "Rechercher dans l'index…", "aria-label": "Rechercher dans l'index", enterkeyhint: "search" } });
     search.value = s.search;
     search.addEventListener("input", () => {
       s.search = search.value;

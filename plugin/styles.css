@@ -13,7 +13,16 @@
 .index-coffre button.index-coffre-tool { display: inline-flex; align-items: center; gap: 6px; background: transparent; box-shadow: none; border: none; color: var(--text-muted); padding: 4px 8px; height: auto; border-radius: 6px; font-size: var(--font-ui-small); cursor: pointer; }
 .index-coffre button.index-coffre-tool:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
 .index-coffre button.index-coffre-tool.is-active, .index-coffre button.index-coffre-tool.is-active .index-coffre-icon { color: var(--interactive-accent); }
-.index-coffre .index-coffre-search { margin-left: auto; flex: 0 1 240px; min-width: 140px; height: 28px; font-size: var(--font-ui-small); }
+/* Recherche : grande cible (40 px), loupe, contraste du texte indicatif et contour de focus visibles */
+.index-coffre .index-coffre-search-box { position: relative; margin-left: auto; flex: 0 1 380px; min-width: 220px; display: flex; align-items: center; }
+.index-coffre .index-coffre-search-icon { position: absolute; left: 12px; display: flex; color: var(--text-muted); pointer-events: none; }
+.index-coffre .index-coffre-search-icon svg { width: 18px; height: 18px; }
+.index-coffre input.index-coffre-search { width: 100%; height: 40px; padding: 0 12px 0 40px; font-size: var(--font-ui-medium); border-radius: 8px; }
+.index-coffre input.index-coffre-search::placeholder { color: var(--text-muted); opacity: 1; }
+.index-coffre input.index-coffre-search:focus-visible { box-shadow: 0 0 0 2px var(--interactive-accent); }
+.index-coffre button.index-coffre-more { min-width: 40px; min-height: 40px; justify-content: center; }
+.is-mobile .index-coffre .index-coffre-search-box { flex: 1 1 100%; order: 10; margin-left: 0; }
+.is-mobile .index-coffre input.index-coffre-search { height: 44px; }
 
 .index-coffre .index-coffre-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .index-coffre button.index-coffre-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-ui-smaller); padding: 2px 8px; border-radius: 999px; height: auto; box-shadow: none; border: 1px solid var(--interactive-accent); background: transparent; color: var(--interactive-accent); cursor: pointer; }
