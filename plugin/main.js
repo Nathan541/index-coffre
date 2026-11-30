@@ -1444,9 +1444,54 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.selBtns = null;
     // Pied collé en bas de l'écran : barre de défilement horizontale (ordinateur) et barre de sélection.
     const footer = el.createDiv({ cls: "index-coffre-footer" });
+    this.footerEl = footer;
     this.setupHScroll(footer);
     if (this.plugin.selecting) this.renderSelBar(footer);
     this.renderTable();
+    this.setupMobileInset();
+  }
+  // Sur mobile, la barre de navigation flottante d'Obsidian recouvre le bas de l'écran :
+  // le pied (barre de sélection) est remonté juste au-dessus d'elle.
+  setupMobileInset() {
+    if (!(obsidian.Platform && obsidian.Platform.isMobile)) return;
+    if (!this.insetHooked) {
+      this.insetHooked = true;
+      const place = () => {
+        this.placeMobileFooter();
+        window.requestAnimationFrame(() => this.placeMobileFooter());
+        window.setTimeout(() => this.placeMobileFooter(), 350);
+      };
+      this.registerDomEvent(window, "scroll", place, { capture: true, passive: true });
+      this.registerDomEvent(window, "resize", place);
+      this.registerEvent(this.plugin.app.workspace.on("layout-change", place));
+      this.registerEvent(this.plugin.app.workspace.on("active-leaf-change", place));
+    }
+    this.placeMobileFooter();
+    window.requestAnimationFrame(() => this.placeMobileFooter());
+  }
+  placeMobileFooter() {
+    const footer = this.footerEl;
+    if (!footer || !footer.isConnected) return;
+    let inset = 0;
+    const nav = document.querySelector(".mobile-navbar");
+    if (nav) {
+      const nr = nav.getBoundingClientRect();
+      const visible = nr.height > 0 && getComputedStyle(nav).display !== "none" && getComputedStyle(nav).visibility !== "hidden";
+      if (visible) {
+        let scroller = footer.parentElement;
+        while (scroller && scroller !== document.body) {
+          const oy = getComputedStyle(scroller).overflowY;
+          if ((oy === "auto" || oy === "scroll") && scroller.scrollHeight > scroller.clientHeight) break;
+          scroller = scroller.parentElement;
+        }
+        const bottom = scroller && scroller !== document.body ? scroller.getBoundingClientRect().bottom : window.innerHeight;
+        inset = Math.max(0, Math.round(bottom - nr.top + 8));
+      }
+    }
+    const px = inset + "px";
+    if (footer.style.bottom !== px) footer.style.bottom = px;
+    if (footer.style.marginBottom !== px) footer.style.marginBottom = px;
+    footer.toggleClass("has-navbar-inset", inset > 0);
   }
   groupsOf(rows) {
     const s = this.state;

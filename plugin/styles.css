@@ -137,6 +137,7 @@
 /* Pied collé en bas de l'écran : barre de défilement horizontale et barre de sélection */
 .index-coffre .index-coffre-footer { position: sticky; bottom: 0; z-index: 2; }
 .index-coffre .index-coffre-footer:empty { display: none; }
+.index-coffre .index-coffre-footer.has-navbar-inset .index-coffre-selbar { padding-bottom: 6px; }
 .index-coffre .index-coffre-hscroll-slot { height: 16px; }
 .index-coffre .index-coffre-hscroll-slot.is-empty { display: none; }
 .index-coffre-hbar { position: relative; height: 16px; background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); box-sizing: border-box; cursor: pointer; }
