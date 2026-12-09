@@ -9,6 +9,20 @@ Module Obsidian qui tient à jour un fichier `Index du coffre.md` à la racine d
 
 Les valeurs sont écrites en code (entre accents graves). Obsidian n'y voit ni liens ni tags, donc l'index ne modifie pas le graphe ni les rétroliens. L'index lui-même n'est jamais indexé.
 
+## Métadonnées des fichiers
+
+Les PDF, images et autres fichiers non Markdown n'ont pas de frontmatter. Leurs propriétés se décrivent dans un fichier `Métadonnées des fichiers.json` (à la racine de préférence, sinon le premier trouvé dans le coffre), de la forme :
+
+```json
+{ "fichiers": { "<chemin du fichier>": { "<propriété>": <valeur> } } }
+```
+
+Ces propriétés sont ajoutées à l'index pour chaque fichier décrit. Les liens `[[...]]` qu'elles contiennent comptent comme liens sortants du fichier, et donc comme rétroliens des notes visées. Dans le tableau, ces propriétés sont en lecture seule : elles se modifient dans le fichier JSON.
+
+## Propriétés des pages en colonnes
+
+Le tableau de `Index du coffre.md` affiche en colonnes les propriétés des pages : Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes, en plus de Statut, Tags et Résumé. Elles valent pour les notes comme pour les fichiers décrits dans `Métadonnées des fichiers.json`. Chaque colonne peut être masquée avec « ⋯ », puis « Propriétés affichées ».
+
 ## Mise à jour
 
 Automatique, 5 secondes après la dernière création, modification, renommage ou suppression. Le fichier n'est réécrit que si son contenu change (la ligne « Mis à jour » seule ne compte pas), ce qui évite des allers-retours inutiles entre appareils. Commande manuelle : « Index du coffre : Mettre à jour l'index maintenant ».

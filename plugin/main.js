@@ -18,6 +18,9 @@ const INDEX_PATH = "Index du coffre.md";
 const JSON_PATH = "Index du coffre.json";
 const DELAY_MS = 5000;
 const DATE_LINE_PREFIX = "Mis à jour : ";
+// Fichier central des propriétés des fichiers non Markdown (PDF, images…), cherché partout dans le coffre.
+// Forme : { "fichiers": { "<chemin du fichier>": { "<propriété>": <valeur>, ... } } }.
+const META_NAME = "Métadonnées des fichiers.json";
 
 // ---------------------------------------------------------------------------
 // Expressions des filtres de Bases
@@ -754,6 +757,40 @@ function cleanFrontmatter(fm) {
   return out;
 }
 
+// Cibles des liens [[...]] trouvés dans une valeur de propriété (texte, liste ou objet).
+function linksInValue(v, out) {
+  const list = out || [];
+  if (typeof v === "string") {
+    const re = /!?\[\[([^\]|#^]+)(?:[#^][^\]|]*)?(?:\|[^\]]*)?\]\]/g;
+    let m;
+    while ((m = re.exec(v))) {
+      const target = m[1].trim();
+      if (target) list.push(target);
+    }
+  } else if (Array.isArray(v)) {
+    for (const x of v) linksInValue(x, list);
+  } else if (isPlainObject(v)) {
+    for (const x of Object.values(v)) linksInValue(x, list);
+  }
+  return list;
+}
+
+// Lit « Métadonnées des fichiers.json » (à la racine de préférence, sinon le premier trouvé).
+async function readFileMeta(app) {
+  const candidates = app.vault.getFiles().filter((f) => f.name === META_NAME);
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.path.split("/").length - b.path.split("/").length || comparePaths(a.path, b.path));
+  const file = candidates[0];
+  try {
+    const text = await app.vault.cachedRead(file);
+    const data = text.trim() ? JSON.parse(text) : {};
+    const entries = data && isPlainObject(data.fichiers) ? data.fichiers : {};
+    return { path: file.path, entries, error: null };
+  } catch (err) {
+    return { path: file.path, entries: {}, error: err && err.message ? err.message : String(err) };
+  }
+}
+
 // Données lues dans Obsidian, communes à toutes les notes et toutes les Bases.
 function createEnv(app, options) {
   const opts = options || {};
@@ -770,6 +807,24 @@ function createEnv(app, options) {
   for (const [src, targets] of Object.entries(mc.unresolvedLinks || {})) {
     if (isOwn(src)) continue;
     unresolvedLinks[src] = Object.assign({}, targets);
+  }
+  // Propriétés des fichiers non Markdown, lues dans « Métadonnées des fichiers.json ».
+  // Leurs liens [[...]] deviennent des liens sortants du fichier, donc des rétroliens de la cible.
+  const metaProps = new Map();
+  const fileMeta = opts.fileMeta && opts.fileMeta.entries ? opts.fileMeta.entries : {};
+  for (const [path, props] of Object.entries(fileMeta)) {
+    if (!path || /\.md$/i.test(path) || isOwn(path) || !isPlainObject(props)) continue;
+    metaProps.set(path, cleanFrontmatter(props));
+    for (const linkpath of linksInValue(props)) {
+      const dest = mc.getFirstLinkpathDest(linkpath, path);
+      if (dest && !isOwn(dest.path)) {
+        if (!resolvedLinks[path]) resolvedLinks[path] = {};
+        resolvedLinks[path][dest.path] = (resolvedLinks[path][dest.path] || 0) + 1;
+      } else if (!dest) {
+        if (!unresolvedLinks[path]) unresolvedLinks[path] = {};
+        unresolvedLinks[path][linkpath] = (unresolvedLinks[path][linkpath] || 0) + 1;
+      }
+    }
   }
   const backlinks = new Map();
   for (const [src, targets] of Object.entries(resolvedLinks)) {
@@ -811,8 +866,12 @@ function createEnv(app, options) {
     cacheOf: (file) => (file.extension === "md" ? mc.getFileCache(file) || null : null),
     propsOf(file) {
       if (!propsCache.has(file.path)) {
-        const cache = env.cacheOf(file);
-        propsCache.set(file.path, cleanFrontmatter(cache && cache.frontmatter));
+        if (file.extension !== "md") {
+          propsCache.set(file.path, metaProps.get(file.path) || {});
+        } else {
+          const cache = env.cacheOf(file);
+          propsCache.set(file.path, cleanFrontmatter(cache && cache.frontmatter));
+        }
       }
       return propsCache.get(file.path);
     },
@@ -935,14 +994,25 @@ async function collectBases(app, env) {
 }
 
 async function buildIndexData(app, options) {
-  const env = createEnv(app, options);
+  const fileMeta = await readFileMeta(app);
+  const env = createEnv(app, Object.assign({}, options, { fileMeta }));
   const otherFiles = env.files
     .filter((f) => f.extension !== "md" && f.extension !== "base")
-    .map((f) => ({ path: f.path, name: f.basename, extension: f.extension, backlinks: env.backlinks.get(f.path) || [], ctime: f.stat ? f.stat.ctime : null, mtime: f.stat ? f.stat.mtime : null }))
+    .map((f) => ({
+      path: f.path,
+      name: f.basename,
+      extension: f.extension,
+      properties: env.propsOf(f),
+      links: Object.keys(env.resolvedLinks[f.path] || {}).filter((p) => p !== f.path).sort(comparePaths),
+      missingLinks: Object.keys(env.unresolvedLinks[f.path] || {}).sort(comparePaths),
+      backlinks: env.backlinks.get(f.path) || [],
+      ctime: f.stat ? f.stat.ctime : null,
+      mtime: f.stat ? f.stat.mtime : null
+    }))
     .sort((a, b) => comparePaths(a.path, b.path));
   const bases = await collectBases(app, env);
   for (const b of bases) b.backlinks = env.backlinks.get(b.path) || [];
-  return { notes: collectNotes(app, env), bases, otherFiles, fileCount: env.files.length };
+  return { notes: collectNotes(app, env), bases, otherFiles, fileCount: env.files.length, fileMeta };
 }
 
 // ---------------------------------------------------------------------------
@@ -982,21 +1052,26 @@ function plainValue(v) {
 
 function buildJson(data, now) {
   const missing = new Map();
-  for (const n of data.notes) {
-    for (const l of n.missingLinks) {
+  for (const n of data.notes.concat(data.otherFiles)) {
+    for (const l of n.missingLinks || []) {
       if (!missing.has(l)) missing.set(l, []);
       missing.get(l).push(n.path);
     }
   }
+  for (const list of missing.values()) list.sort(comparePaths);
   const props = (p) => {
     const out = {};
     for (const k of Object.keys(p || {})) out[k] = plainValue(p[k]);
     return out;
   };
-  return {
+  const meta = data.fileMeta;
+  const out = {
     description:
-      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre.",
-    mis_a_jour: formatDate(now),
+      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des autres fichiers (PDF, images…) viennent de « Métadonnées des fichiers.json » : leurs liens [[...]] comptent comme liens sortants du fichier et rétroliens de la note visée. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre.",
+    mis_a_jour: formatDate(now)
+  };
+  if (meta) out.metadonnees_fichiers = meta.error ? { chemin: meta.path, erreur: meta.error } : { chemin: meta.path, fichiers_decrits: Object.keys(meta.entries).length };
+  return Object.assign(out, {
     totaux: { notes: data.notes.length, autres_fichiers: data.otherFiles.length, bases: data.bases.length },
     notes: data.notes.map((n) => ({
       chemin: n.path,
@@ -1010,7 +1085,16 @@ function buildJson(data, now) {
       cree: stamp(n.ctime),
       modifie: stamp(n.mtime)
     })),
-    autres_fichiers: data.otherFiles.map((f) => ({ chemin: f.path, nom: f.name, dossier: folderOf(f.path), format: formatOf(f.extension), retroliens: f.backlinks, cree: stamp(f.ctime), modifie: stamp(f.mtime) })),
+    autres_fichiers: data.otherFiles.map((f) => {
+      const entry = { chemin: f.path, nom: f.name, dossier: folderOf(f.path), format: formatOf(f.extension) };
+      // Propriétés et liens sortants seulement pour les fichiers décrits, pour garder l'index léger.
+      if (Object.keys(f.properties || {}).length > 0) {
+        entry.proprietes = props(f.properties);
+        entry.liens_sortants = f.links || [];
+        entry.liens_absents = f.missingLinks || [];
+      }
+      return Object.assign(entry, { retroliens: f.backlinks, cree: stamp(f.ctime), modifie: stamp(f.mtime) });
+    }),
     liens_absents: [...missing.entries()].sort((a, b) => comparePaths(a[0], b[0])).map(([lien, cite]) => ({ lien, cite_dans: cite })),
     bases: data.bases.map((b) => {
       const base = { chemin: b.path, nom: b.name, dossier: folderOf(b.path), filtres: b.filters || "", retroliens: b.backlinks || [], cree: stamp(b.ctime), modifie: stamp(b.mtime) };
@@ -1027,7 +1111,7 @@ function buildJson(data, now) {
       });
       return base;
     })
-  };
+  });
 }
 
 function jsonText(obj) {
@@ -1065,21 +1149,43 @@ function propText(v) {
   return String(v);
 }
 
+// Propriétés des pages (modèle « Ressource »), affichées en colonnes pour les notes comme pour les fichiers décrits.
+const PAGE_PROPS = [
+  { prop: "créé", label: "Créé le" },
+  { prop: "format", label: "Format" },
+  { prop: "sujet", label: "Sujet" },
+  { prop: "méthode", label: "Méthode" },
+  { prop: "aréa", label: "Aréa" },
+  { prop: "casquette", label: "Casquette" },
+  { prop: "personnes", label: "Personnes" }
+];
+// « [[2 Domaines/Personne/Solveig|Solveig]] » → « Solveig ».
+function propCell(v) {
+  return propText(v).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, target, alias) => alias || target.split("/").pop().replace(/\.md$/i, ""));
+}
+function withPageProps(row, p) {
+  row.props = p || {};
+  for (const c of PAGE_PROPS) row[`p:${c.prop}`] = propCell(row.props[c.prop]);
+  return row;
+}
+
 // Une ligne du tableau unique : note, fichier, Base ou lien absent.
 function buildRows(d) {
   const rows = [];
   for (const n of d.notes || []) {
     const p = n.proprietes || {};
-    rows.push({
+    rows.push(withPageProps({
       chemin: n.chemin, nom: labelOf(n.chemin), type: "Note", dossier: n.dossier || "",
-      statut: propText(p.statut), tags: (n.tags || []).join(", "),
+      statut: propText(p.statut !== undefined ? p.statut : p.status), tags: (n.tags || []).join(", "),
       resume: propText(p.resume !== undefined ? p.resume : p["résumé"]),
       liens: n.liens_sortants || [], retroliens: n.retroliens || [], lien: true,
       cree: n.cree || "", modifie: n.modifie || ""
-    });
+    }, p));
   }
   for (const f of d.autres_fichiers || []) {
-    rows.push({ chemin: f.chemin, nom: labelOf(f.chemin), type: f.format || "Fichier", dossier: f.dossier || "", statut: "", tags: "", resume: "", liens: [], retroliens: f.retroliens || [], lien: true, cree: f.cree || "", modifie: f.modifie || "" });
+    const p = f.proprietes || {};
+    const tags = propText(p.tags);
+    rows.push(withPageProps({ chemin: f.chemin, nom: labelOf(f.chemin), type: f.format || "Fichier", dossier: f.dossier || "", statut: propText(p.statut !== undefined ? p.statut : p.status), tags, resume: propText(p.resume !== undefined ? p.resume : p["résumé"]), liens: f.liens_sortants || [], retroliens: f.retroliens || [], lien: true, cree: f.cree || "", modifie: f.modifie || "" }, p));
   }
   for (const b of d.bases || []) {
     let resume;
@@ -1105,6 +1211,7 @@ const COLUMNS = [
   { key: "statut", label: "Statut" },
   { key: "tags", label: "Tags" },
   { key: "resume", label: "Résumé" },
+  ...PAGE_PROPS.map((c) => ({ key: `p:${c.prop}`, label: c.label, prop: true })),
   { key: "liens", label: "Liens sortants" },
   { key: "retroliens", label: "Rétroliens" },
   { key: "modifie", label: "Modifié", date: true },
@@ -1258,7 +1365,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       if (s.types.length && !s.types.includes(r.type)) return false;
       if (s.dossier && topFolder(r) !== s.dossier) return false;
       if (s.statut && r.statut !== s.statut) return false;
-      if (q && ![r.nom, r.chemin || "", r.type, r.dossier, r.statut, r.tags, r.resume].join(" ").toLowerCase().includes(q)) return false;
+      if (q && ![r.nom, r.chemin || "", r.type, r.dossier, r.statut, r.tags, r.resume, ...PAGE_PROPS.map((c) => r[`p:${c.prop}`] || "")].join(" ").toLowerCase().includes(q)) return false;
       return true;
     });
     const k = s.sortKey;
@@ -1898,6 +2005,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     }
     if (on("tags")) tr.createEl("td", { text: r.tags });
     if (on("resume")) tr.createEl("td", { cls: "index-coffre-resume", text: r.resume });
+    for (const c of PAGE_PROPS) if (on(`p:${c.prop}`)) tr.createEl("td", { text: r[`p:${c.prop}`] || "" });
     if (on("liens")) this.links(tr.createEl("td"), r.liens);
     if (on("retroliens")) this.links(tr.createEl("td"), r.retroliens);
     if (on("modifie")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.modifie) });
@@ -1922,8 +2030,11 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     if (r.modifie) line("Modifié", (v) => v.setText(dateLabel(r.modifie, true)));
     if (r.cree) line("Créé", (v) => v.setText(dateLabel(r.cree, true)));
     if (!(file instanceof obsidian.TFile) || file.extension !== "md") {
+      // Propriétés venues de « Métadonnées des fichiers.json » (lecture seule ici).
+      for (const [key, val] of Object.entries(r.props || {})) line(key, (v) => v.setText(propCell(val)));
+      if (r.liens.length) line("Liens sortants", (v) => this.links(v, r.liens));
       if (r.retroliens.length) line("Rétroliens", (v) => this.links(v, r.retroliens));
-      td.createEl("p", { cls: "index-coffre-meta", text: file ? "Ce type de fichier n'a pas de propriétés modifiables." : "Crée la page pour pouvoir lui ajouter des propriétés." });
+      td.createEl("p", { cls: "index-coffre-meta", text: file ? "Les propriétés de ce fichier se modifient dans « Métadonnées des fichiers.json »." : "Crée la page pour pouvoir lui ajouter des propriétés." });
       return;
     }
     const cache = this.app.metadataCache.getFileCache(file);
