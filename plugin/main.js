@@ -918,16 +918,79 @@ function createEnv(app, options) {
   return env;
 }
 
-function collectNotes(app, env) {
+// Texte de la note sans ses propriétés, sans les blocs de code vides (« sommaire ») ni les commentaires.
+function bodyOf(text, cache) {
+  let body = String(text || "");
+  const pos = cache && cache.frontmatterPosition;
+  if (pos && pos.end && typeof pos.end.offset === "number") body = body.slice(pos.end.offset);
+  else body = body.replace(/^---\r?\n[\s\S]*?\r?\n---[^\n]*\r?\n?/, "");
+  return body
+    .replace(/^(```|~~~)[^\n]*\r?\n\s*\1[^\n]*$/gm, "")
+    .replace(/%%[\s\S]*?%%/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim();
+}
+
+// Résumé d'une ligne : propriété « resume » si elle est remplie, sinon première vraie ligne du texte.
+const SUMMARY_MAX = 160;
+function oneLine(text) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  return s.length > SUMMARY_MAX ? `${s.slice(0, SUMMARY_MAX - 1).trimEnd()}…` : s;
+}
+function summaryOf(props, body) {
+  const p = props || {};
+  const own = propText(p.resume !== undefined ? p.resume : p["résumé"]);
+  if (own.trim()) return { text: oneLine(own), source: "propriete" };
+  let inCode = false;
+  for (const raw of String(body || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode || !line || /^(-{3,}|\*{3,}|_{3,})$/.test(line) || /^\|?[\s:-]+\|[\s|:-]*$/.test(line)) continue;
+    const clean = line
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s*(\[![^\]]*\][+-]?\s*)?/, "")
+      .replace(/^([-*+]|\d+[.)])\s+(\[.\]\s+)?/, "")
+      .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, t, a) => a || t.split("/").pop())
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/[*_`=]{1,3}/g, "")
+      .trim();
+    if (clean) return { text: oneLine(clean), source: "texte" };
+  }
+  return { text: "", source: null };
+}
+
+// Propriétés dont la valeur n'est pas vide.
+function filledProps(props) {
+  return Object.keys(props || {}).filter((k) => !isEmptyValue(props[k])).sort(comparePaths);
+}
+
+async function collectNotes(app, env) {
   const notes = [];
   for (const file of app.vault.getMarkdownFiles()) {
     if (file.path === env.indexPath || file.path === JSON_PATH) continue;
     const resolved = Object.keys(env.resolvedLinks[file.path] || {}).filter((p) => p !== file.path).sort(comparePaths);
     const missing = Object.keys(env.unresolvedLinks[file.path] || {}).sort(comparePaths);
+    let body = "";
+    try {
+      body = bodyOf(await app.vault.cachedRead(file), env.cacheOf(file));
+    } catch (err) {
+      body = "";
+    }
+    const properties = env.propsOf(file);
+    const summary = summaryOf(properties, body);
     notes.push({
       path: file.path,
       title: file.basename,
-      properties: env.propsOf(file),
+      properties,
+      filled: filledProps(properties),
+      size: file.stat ? file.stat.size : null,
+      bodyLength: body.length,
+      empty: body.length === 0,
+      summary: summary.text,
+      summarySource: summary.source,
       tags: env.tagsOf(file),
       links: resolved,
       missingLinks: missing,
@@ -1012,7 +1075,7 @@ async function buildIndexData(app, options) {
     .sort((a, b) => comparePaths(a.path, b.path));
   const bases = await collectBases(app, env);
   for (const b of bases) b.backlinks = env.backlinks.get(b.path) || [];
-  return { notes: collectNotes(app, env), bases, otherFiles, fileCount: env.files.length, fileMeta };
+  return { notes: await collectNotes(app, env), bases, otherFiles, fileCount: env.files.length, fileMeta };
 }
 
 // ---------------------------------------------------------------------------
@@ -1067,16 +1130,23 @@ function buildJson(data, now) {
   const meta = data.fileMeta;
   const out = {
     description:
-      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des autres fichiers (PDF, images…) viennent de « Métadonnées des fichiers.json » : leurs liens [[...]] comptent comme liens sortants du fichier et rétroliens de la note visée. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre.",
+      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des autres fichiers (PDF, images…) viennent de « Métadonnées des fichiers.json » : leurs liens [[...]] comptent comme liens sortants du fichier et rétroliens de la note visée. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre. Pour chaque note : taille = poids du fichier en octets, taille_texte = nombre de caractères du texte hors propriétés et hors blocs de code vides, vide = true si ce texte est vide (la liste est aussi dans notes_vides), proprietes_remplies = noms des propriétés qui ont une valeur, resume = une ligne tirée de la propriété resume (resume_source = propriete) ou du début du texte (resume_source = texte).",
     mis_a_jour: formatDate(now)
   };
   if (meta) out.metadonnees_fichiers = meta.error ? { chemin: meta.path, erreur: meta.error } : { chemin: meta.path, fichiers_decrits: Object.keys(meta.entries).length };
   return Object.assign(out, {
-    totaux: { notes: data.notes.length, autres_fichiers: data.otherFiles.length, bases: data.bases.length },
+    totaux: { notes: data.notes.length, notes_vides: data.notes.filter((n) => n.empty).length, autres_fichiers: data.otherFiles.length, bases: data.bases.length },
+    notes_vides: data.notes.filter((n) => n.empty).map((n) => n.path),
     notes: data.notes.map((n) => ({
       chemin: n.path,
       titre: n.title,
       dossier: folderOf(n.path),
+      taille: n.size,
+      taille_texte: n.bodyLength,
+      vide: n.empty,
+      resume: n.summary,
+      resume_source: n.summarySource,
+      proprietes_remplies: n.filled,
       proprietes: props(n.properties),
       tags: n.tags,
       liens_sortants: n.links,
@@ -1177,7 +1247,7 @@ function buildRows(d) {
     rows.push(withPageProps({
       chemin: n.chemin, nom: labelOf(n.chemin), type: "Note", dossier: n.dossier || "",
       statut: propText(p.statut !== undefined ? p.statut : p.status), tags: (n.tags || []).join(", "),
-      resume: propText(p.resume !== undefined ? p.resume : p["résumé"]),
+      resume: n.vide ? `Note vide${n.resume ? ` · ${n.resume}` : ""}` : n.resume !== undefined ? n.resume : propText(p.resume !== undefined ? p.resume : p["résumé"]),
       liens: n.liens_sortants || [], retroliens: n.retroliens || [], lien: true,
       cree: n.cree || "", modifie: n.modifie || ""
     }, p));
@@ -2034,7 +2104,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       for (const [key, val] of Object.entries(r.props || {})) line(key, (v) => v.setText(propCell(val)));
       if (r.liens.length) line("Liens sortants", (v) => this.links(v, r.liens));
       if (r.retroliens.length) line("Rétroliens", (v) => this.links(v, r.retroliens));
-      td.createEl("p", { cls: "index-coffre-meta", text: file ? "Les propriétés de ce fichier se modifient dans « Métadonnées des fichiers.json »." : "Crée la page pour pouvoir lui ajouter des propriétés." });
+      td.createEl("p", { cls: "index-coffre-meta", text: file ? "Ouvrez ce fichier : le panneau « Propriétés du fichier » permet de modifier ses propriétés et ses liaisons." : "Crée la page pour pouvoir lui ajouter des propriétés." });
       return;
     }
     const cache = this.app.metadataCache.getFileCache(file);
@@ -2112,6 +2182,318 @@ class IndexRender extends obsidian.MarkdownRenderChild {
 }
 
 // ---------------------------------------------------------------------------
+// Panneau « Propriétés du fichier » : propriétés et liaisons des PDF, images…
+// Les choix sont écrits dans « Métadonnées des fichiers.json ».
+// ---------------------------------------------------------------------------
+
+const META_VIEW = "index-coffre-proprietes-fichier";
+const META_DEFAULT_PATH = `00 Boîte de réception/${META_NAME}`;
+const META_DESCRIPTION =
+  "Propriétés des fichiers qui ne sont pas des notes Markdown (PDF, images...). Même structure que les propriétés des notes. Clé = chemin du fichier depuis la racine du coffre. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers.";
+const DOMAINS_ROOT = "2 Domaines";
+// Mêmes champs que le modèle « Ressource » des notes. Les champs « domaine » relient des pages de 2 Domaines/<dossier>.
+const META_FIELDS = [
+  { prop: "resume", label: "Résumé", kind: "texte" },
+  { prop: "créé", label: "Créé le", kind: "date" },
+  { prop: "format", label: "Format", kind: "domaine", dossier: "Format" },
+  { prop: "sujet", label: "Sujet", kind: "domaine", dossier: "Sujet" },
+  { prop: "méthode", label: "Méthode", kind: "domaine", dossier: "Méthode" },
+  { prop: "aréa", label: "Aréa", kind: "domaine", dossier: "Aréa" },
+  { prop: "casquette", label: "Casquette", kind: "domaine", dossier: "Casquette" },
+  { prop: "personnes", label: "Personnes", kind: "domaine", dossier: "Personne" }
+];
+
+// Fichier qui peut recevoir des propriétés : tout sauf les notes, les Bases, les canvas et les fichiers de l'index.
+function describable(file) {
+  return file instanceof obsidian.TFile && !["md", "base", "canvas"].includes(file.extension) && file.path !== JSON_PATH && file.name !== META_NAME;
+}
+function emptyEntry() {
+  const e = {};
+  for (const f of META_FIELDS) e[f.prop] = f.kind === "domaine" ? [] : null;
+  return e;
+}
+function nameKey(s) {
+  return String(s).normalize("NFC").toLowerCase();
+}
+
+class FileMetaView extends obsidian.ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.file = null;
+    this.renderToken = 0;
+    this.focusProp = null;
+  }
+  getViewType() {
+    return META_VIEW;
+  }
+  getDisplayText() {
+    return "Propriétés du fichier";
+  }
+  getIcon() {
+    return "tag";
+  }
+  async onOpen() {
+    this.contentEl.addClass("index-coffre-fiche");
+    const ws = this.app.workspace;
+    this.registerEvent(ws.on("active-leaf-change", (leaf) => this.followLeaf(leaf)));
+    this.registerEvent(ws.on("file-open", () => this.followLeaf(ws.activeLeaf)));
+    this.registerEvent(
+      this.app.vault.on("modify", (f) => {
+        if (!f || f.name !== META_NAME) return;
+        if (this.editing()) this.pending = true;
+        else this.render();
+      })
+    );
+    this.registerDomEvent(this.contentEl, "focusout", () =>
+      window.setTimeout(() => {
+        if (this.pending && !this.editing()) this.render();
+      }, 50)
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", (f) => {
+        if (f === this.file) this.render();
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", (f) => {
+        if (f === this.file) this.show(null);
+      })
+    );
+    this.show(this.plugin.lastDescribable || null);
+  }
+  async onClose() {
+    this.contentEl.empty();
+  }
+  // Suit l'onglet actif. Un clic dans le panneau ou dans une autre barre latérale garde le fichier affiché.
+  followLeaf(leaf) {
+    if (!leaf || leaf.view === this) return;
+    const root = leaf.getRoot ? leaf.getRoot() : null;
+    if (root && root !== this.app.workspace.rootSplit && !(leaf.view instanceof obsidian.FileView)) return;
+    const f = leaf.view instanceof obsidian.FileView ? leaf.view.file : null;
+    this.show(describable(f) ? f : null);
+  }
+  show(file) {
+    if (file === this.file && this.contentEl.childElementCount > 0) return;
+    this.file = file;
+    this.focusProp = null;
+    this.render();
+  }
+  editing() {
+    const a = document.activeElement;
+    return !!a && this.contentEl.contains(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA");
+  }
+  // Attention : ne pas nommer ces méthodes « icon », « open » ou « save ». Obsidian utilise déjà ces noms
+  // dans ses vues (« icon » est une propriété, « open » ouvre la vue). Les remplacer empêche le panneau de s'afficher.
+  addIconEl(parent, name, cls) {
+    const span = parent.createSpan({ cls: cls || "index-coffre-icon" });
+    try {
+      obsidian.setIcon(span, name);
+    } catch (err) {}
+    return span;
+  }
+  openTarget(target, e) {
+    this.app.workspace.openLinkText(target, this.file ? this.file.path : "", e ? obsidian.Keymap.isModEvent(e) : false);
+  }
+  async saveProp(prop, value) {
+    const file = this.file;
+    if (!file) return;
+    try {
+      await this.plugin.setFileProp(file.path, prop, value);
+    } catch (err) {
+      new obsidian.Notice(`Impossible d'enregistrer « ${prop} » : ${err && err.message ? err.message : err}`);
+    }
+    if (file !== this.file) return;
+    // Pendant la saisie dans un autre champ, l'affichage est rafraîchi quand ce champ perd le focus.
+    if (this.editing() && !this.focusProp) this.pending = true;
+    else await this.render();
+  }
+
+  async render() {
+    const token = ++this.renderToken;
+    this.pending = false;
+    const file = this.file;
+    const entries = file ? await this.plugin.readMetaEntries() : {};
+    if (token !== this.renderToken) return;
+    const el = this.contentEl;
+    el.empty();
+    if (!file) {
+      el.createDiv({ cls: "index-coffre-fiche-vide", text: "Ouvrez un PDF ou une image pour renseigner ses propriétés et ses liaisons." });
+      return;
+    }
+    const head = el.createDiv({ cls: "index-coffre-fiche-titre" });
+    this.addIconEl(head, TYPE_ICONS[formatOf(file.extension)] || "file");
+    head.createSpan({ text: file.name });
+    el.createDiv({ cls: "index-coffre-fiche-dossier", text: folderLabel(folderOf(file.path)) });
+    if (entries === null) {
+      el.createDiv({ cls: "index-coffre-fiche-vide", text: `« ${META_NAME} » est illisible. Corrigez-le avant de modifier les propriétés.` });
+      return;
+    }
+    const entry = Object.assign(emptyEntry(), isPlainObject(entries[file.path]) ? entries[file.path] : {});
+    const grid = el.createDiv({ cls: "index-coffre-fiche-props" });
+    const row = (label) => {
+      grid.createDiv({ cls: "index-coffre-prop-key", text: label });
+      return grid.createDiv({ cls: "index-coffre-prop-value" });
+    };
+    for (const field of META_FIELDS) {
+      const cell = row(field.label);
+      if (field.kind === "texte") this.textField(cell, field, entry[field.prop]);
+      else if (field.kind === "date") this.dateField(cell, field, entry[field.prop]);
+      else this.domainField(cell, field, entry[field.prop]);
+    }
+    // Propriétés ajoutées à la main dans le fichier JSON (par exemple statut ou tags).
+    for (const key of Object.keys(entry)) {
+      if (META_FIELDS.some((f) => f.prop === key)) continue;
+      const cell = row(key);
+      this.textField(cell, { prop: key }, entry[key], true);
+    }
+    this.addField(el);
+
+    // Liaisons : liens sortants (venus des propriétés) et rétroliens (notes et fichiers qui pointent ici).
+    const mc = this.app.metadataCache;
+    const out = [];
+    for (const lp of linksInValue(entry)) {
+      const dest = mc.getFirstLinkpathDest(lp, file.path);
+      out.push({ target: dest ? dest.path : lp, label: dest ? labelOf(dest.path) : lp.split("/").pop(), missing: !dest });
+    }
+    const back = this.plugin.backlinksOf(file.path, entries);
+    const rel = el.createDiv({ cls: "index-coffre-fiche-liaisons" });
+    rel.createDiv({ cls: "index-coffre-fiche-section", text: "Liaisons" });
+    const relGrid = rel.createDiv({ cls: "index-coffre-fiche-props" });
+    relGrid.createDiv({ cls: "index-coffre-prop-key", text: "Liens sortants" });
+    const outCell = relGrid.createDiv({ cls: "index-coffre-prop-value index-coffre-fiche-liens" });
+    if (!out.length) outCell.createSpan({ cls: "index-coffre-fiche-aucun", text: "Aucun" });
+    out.forEach((l) => this.linkChip(outCell, l.target, l.label, l.missing));
+    relGrid.createDiv({ cls: "index-coffre-prop-key", text: "Rétroliens" });
+    const backCell = relGrid.createDiv({ cls: "index-coffre-prop-value index-coffre-fiche-liens" });
+    if (!back.length) backCell.createSpan({ cls: "index-coffre-fiche-aucun", text: "Aucun" });
+    back.forEach((p) => this.linkChip(backCell, p, labelOf(p), false));
+
+    if (this.focusProp) {
+      const input = el.querySelector(`[data-prop="${CSS.escape(this.focusProp)}"]`);
+      this.focusProp = null;
+      if (input) input.focus();
+    }
+  }
+  linkChip(parent, target, label, missing) {
+    const a = parent.createEl("a", { cls: `internal-link index-coffre-fiche-lien${missing ? " is-unresolved" : ""}`, text: label, href: target });
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      this.openTarget(target, e);
+    });
+    return a;
+  }
+  textField(cell, field, value, deletable) {
+    const text = fmText(value);
+    const long = field.prop === "resume" || text.length > 40;
+    const input = long ? cell.createEl("textarea", { cls: "index-coffre-input" }) : cell.createEl("input", { type: "text", cls: "index-coffre-input" });
+    input.value = text;
+    input.setAttr("data-prop", field.prop);
+    input.setAttr("placeholder", Array.isArray(value) ? "Valeurs séparées par des virgules" : "Vide");
+    input.addEventListener("blur", () => {
+      if (input.value === text) return;
+      const v = parseInput(input.value, value);
+      this.saveProp(field.prop, v === "" ? null : v);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !(long && e.shiftKey)) {
+        e.preventDefault();
+        input.blur();
+      }
+    });
+    if (deletable) {
+      const del = cell.createEl("button", { cls: "index-coffre-del clickable-icon", attr: { "aria-label": `Supprimer « ${field.prop} »` } });
+      this.addIconEl(del, "trash-2");
+      del.addEventListener("click", () => this.saveProp(field.prop, undefined));
+    }
+  }
+  dateField(cell, field, value) {
+    const text = typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : "";
+    const input = cell.createEl("input", { type: "date", cls: "index-coffre-input" });
+    input.value = text;
+    input.setAttr("data-prop", field.prop);
+    input.addEventListener("change", () => {
+      if (input.value === text) return;
+      this.saveProp(field.prop, input.value || null);
+    });
+    const today = cell.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Aujourd'hui" } });
+    this.addIconEl(today, "calendar-check");
+    today.addEventListener("click", () => {
+      const d = new Date();
+      this.saveProp(field.prop, `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`);
+    });
+  }
+  domainField(cell, field, value) {
+    const values = Array.isArray(value) ? value.slice() : value === null || value === undefined || value === "" ? [] : [value];
+    cell.addClass("index-coffre-fiche-domaine");
+    const chips = cell.createDiv({ cls: "index-coffre-fiche-liens" });
+    const mc = this.app.metadataCache;
+    values.forEach((v, i) => {
+      const lp = linksInValue(v)[0];
+      const dest = lp ? mc.getFirstLinkpathDest(lp, this.file.path) : null;
+      const chip = chips.createSpan({ cls: "index-coffre-fiche-chip" });
+      if (lp) this.linkChip(chip, dest ? dest.path : lp, propCell(v), !dest);
+      else chip.createSpan({ text: propCell(v) });
+      const x = chip.createEl("button", { cls: "index-coffre-fiche-retirer clickable-icon", attr: { "aria-label": `Retirer « ${propCell(v)} »` } });
+      this.addIconEl(x, "x");
+      x.addEventListener("click", () => {
+        values.splice(i, 1);
+        this.saveProp(field.prop, values);
+      });
+    });
+    // Saisie avec suggestions : les pages existantes de 2 Domaines/<dossier>.
+    const pages = this.plugin.domainPages(field.dossier);
+    const listId = `index-coffre-${field.dossier}-${Math.random().toString(36).slice(2)}`;
+    const dl = cell.createEl("datalist", { attr: { id: listId } });
+    pages.forEach((p) => dl.createEl("option", { value: p.basename }));
+    const input = cell.createEl("input", { type: "text", cls: "index-coffre-input", attr: { list: listId, placeholder: "Ajouter…", enterkeyhint: "done" } });
+    input.setAttr("data-prop", field.prop);
+    let busy = false;
+    const add = async () => {
+      const name = input.value.trim();
+      if (!name || busy) return;
+      busy = true;
+      input.value = "";
+      try {
+        const link = await this.plugin.domainLink(field.dossier, name);
+        const target = linksInValue(link)[0] || link;
+        if (!values.some((v) => nameKey(linksInValue(v)[0] || v) === nameKey(target))) values.push(link);
+        this.focusProp = field.prop;
+        await this.saveProp(field.prop, values);
+      } catch (err) {
+        new obsidian.Notice(`Impossible d'ajouter « ${name} » : ${err && err.message ? err.message : err}`);
+      } finally {
+        busy = false;
+      }
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        add();
+      }
+    });
+    // Choix dans la liste des suggestions (pas pendant la frappe, pour ne pas couper « Vidéo courte » à « Vidéo »).
+    input.addEventListener("input", (e) => {
+      if (e.inputType && e.inputType !== "insertReplacementText") return;
+      if (pages.some((p) => p.basename === input.value)) add();
+    });
+    input.addEventListener("blur", () => add());
+  }
+  addField(el) {
+    const add = el.createDiv({ cls: "index-coffre-add" });
+    const k = add.createEl("input", { type: "text", cls: "index-coffre-input", attr: { placeholder: "Nouvelle propriété" } });
+    const v = add.createEl("input", { type: "text", cls: "index-coffre-input", attr: { placeholder: "Valeur" } });
+    const b = add.createEl("button", { text: "Ajouter" });
+    b.addEventListener("click", () => {
+      const key = k.value.trim();
+      if (!key) return;
+      const text = v.value.trim();
+      this.saveProp(key, text.includes(",") ? text.split(",").map((x) => x.trim()).filter(Boolean) : text || null);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Le module
 // ---------------------------------------------------------------------------
 
@@ -2129,7 +2511,10 @@ class VaultIndexPlugin extends obsidian.Plugin {
       const mine = views[DEVICE] || (saved && saved.viewState);
       this.savedViews = views;
       if (mine) this.viewState = Object.assign({}, mine, { open: null });
+      // Ouverture automatique du panneau « Propriétés du fichier » : réglée par appareil.
+      this.panneauAuto = Object.assign({ ordinateur: true, mobile: false }, (saved && saved.panneauAuto) || {});
     } catch (err) {}
+    if (!this.panneauAuto) this.panneauAuto = { ordinateur: true, mobile: false };
     this.registerMarkdownCodeBlockProcessor(BLOCK, (src, el, ctx) => {
       ctx.addChild(new IndexRender(el, this, ctx.sourcePath));
     });
@@ -2138,9 +2523,55 @@ class VaultIndexPlugin extends obsidian.Plugin {
       name: "Mettre à jour l'index maintenant",
       callback: () => this.update({ manual: true })
     });
+
+    // Panneau « Propriétés du fichier » pour les PDF, images et autres fichiers non Markdown.
+    this.lastDescribable = null;
+    this.registerView(META_VIEW, (leaf) => new FileMetaView(leaf, this));
+    this.addCommand({
+      id: "proprietes-fichier",
+      name: "Afficher les propriétés et liaisons du fichier",
+      callback: () => this.revealMetaPanel(true)
+    });
+    this.addCommand({
+      id: "proprietes-fichier-auto",
+      name: "Ouvrir automatiquement le panneau des propriétés sur les PDF et images (activer ou désactiver)",
+      callback: () => {
+        this.panneauAuto[DEVICE] = !this.panneauAuto[DEVICE];
+        this.saveSettings();
+        new obsidian.Notice(this.panneauAuto[DEVICE] ? "Le panneau des propriétés s'ouvrira sur les PDF et images." : "Le panneau des propriétés ne s'ouvrira plus tout seul.");
+      }
+    });
+    this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, file) => {
+        if (!describable(file)) return;
+        menu.addItem((it) =>
+          it
+            .setTitle("Propriétés et liaisons")
+            .setIcon("tag")
+            .onClick(() => {
+              this.lastDescribable = file;
+              this.revealMetaPanel(true, file);
+            })
+        );
+      })
+    );
     this.app.workspace.onLayoutReady(() => {
       const vault = this.app.vault;
       const mc = this.app.metadataCache;
+      // Un PDF ou une image déjà ouvert au démarrage est repéré tout de suite.
+      const startFile = this.app.workspace.getActiveFile();
+      if (describable(startFile)) this.lastDescribable = startFile;
+      for (const v of this.app.workspace.getLeavesOfType(META_VIEW).map((l) => l.view)) {
+        if (v instanceof FileMetaView && this.lastDescribable) v.show(this.lastDescribable);
+      }
+      this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => this.onLeafChange(leaf)));
+      this.registerEvent(this.app.workspace.on("file-open", () => this.onLeafChange(this.app.workspace.activeLeaf)));
+      // Un fichier décrit qui change de nom ou de dossier garde ses propriétés.
+      this.registerEvent(
+        vault.on("rename", (file, oldPath) => {
+          if (file instanceof obsidian.TFile && describable(file)) this.moveFileMeta(oldPath, file.path).catch((err) => console.error(LOG, err));
+        })
+      );
       this.registerEvent(mc.on("changed", (file) => this.onFileEvent(file && file.path)));
       this.registerEvent(mc.on("resolved", () => this.schedule()));
       this.registerEvent(vault.on("create", (file) => this.onFileEvent(file && file.path)));
@@ -2163,8 +2594,142 @@ class VaultIndexPlugin extends obsidian.Plugin {
       const v = Object.assign({}, this.viewState || {});
       delete v.open;
       this.savedViews = Object.assign({}, this.savedViews || {}, { [DEVICE]: v });
-      this.saveData({ viewStates: this.savedViews }).catch((err) => console.error(LOG, err));
+      this.saveSettings();
     }, 500);
+  }
+
+  saveSettings() {
+    this.saveData({ viewStates: this.savedViews || {}, panneauAuto: this.panneauAuto }).catch((err) => console.error(LOG, err));
+  }
+
+  // --- Panneau « Propriétés du fichier » ---
+
+  onLeafChange(leaf) {
+    if (!leaf || !(leaf.view instanceof obsidian.FileView)) return;
+    const file = leaf.view.file;
+    if (!describable(file)) return;
+    const changed = this.lastDescribable !== file;
+    this.lastDescribable = file;
+    if (changed && this.panneauAuto[DEVICE]) this.revealMetaPanel(false, file);
+  }
+
+  async revealMetaPanel(focus, file) {
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(META_VIEW)[0];
+    if (!leaf) {
+      leaf = ws.getRightLeaf(false);
+      if (!leaf) return;
+      await leaf.setViewState({ type: META_VIEW, active: false });
+    }
+    if (ws.rightSplit && ws.rightSplit.collapsed !== undefined && ws.rightSplit.collapsed) ws.rightSplit.expand();
+    await ws.revealLeaf(leaf);
+    if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred();
+    // Onglet resté vide (par exemple après désactivation du module) : on recrée le panneau.
+    if (!(leaf.view instanceof FileMetaView)) {
+      await leaf.setViewState({ type: META_VIEW, active: false });
+      await ws.revealLeaf(leaf);
+    }
+    const view = leaf.view;
+    const target = file || this.lastDescribable;
+    if (view instanceof FileMetaView && target) view.show(target);
+    if (focus) ws.setActiveLeaf(leaf, { focus: true });
+  }
+
+  // Le fichier « Métadonnées des fichiers.json » : à la racine de préférence, sinon le premier trouvé.
+  metaFile() {
+    const candidates = this.app.vault.getFiles().filter((f) => f.name === META_NAME);
+    candidates.sort((a, b) => a.path.split("/").length - b.path.split("/").length || comparePaths(a.path, b.path));
+    return candidates[0] || null;
+  }
+
+  // Entrées du fichier de métadonnées, {} s'il n'existe pas, null s'il est illisible.
+  async readMetaEntries() {
+    const file = this.metaFile();
+    if (!file) return {};
+    try {
+      const text = await this.app.vault.read(file);
+      const data = text.trim() ? JSON.parse(text) : {};
+      return data && isPlainObject(data.fichiers) ? data.fichiers : {};
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // Modifie les entrées : change(fichiers) renvoie false si rien n'a changé.
+  async editFileMeta(change) {
+    const vault = this.app.vault;
+    const file = this.metaFile();
+    if (!file) {
+      const data = { description: META_DESCRIPTION, fichiers: {} };
+      if (change(data.fichiers) === false) return;
+      const folder = vault.getAbstractFileByPath(folderOf(META_DEFAULT_PATH));
+      await vault.create(folder instanceof obsidian.TFolder ? META_DEFAULT_PATH : META_NAME, jsonText(data));
+      return;
+    }
+    await vault.process(file, (text) => {
+      const data = text.trim() ? JSON.parse(text) : { description: META_DESCRIPTION };
+      if (!isPlainObject(data.fichiers)) data.fichiers = {};
+      if (change(data.fichiers) === false) return text;
+      return jsonText(data);
+    });
+  }
+
+  // value undefined = supprimer la propriété.
+  setFileProp(path, prop, value) {
+    return this.editFileMeta((fichiers) => {
+      const entry = isPlainObject(fichiers[path]) ? fichiers[path] : emptyEntry();
+      if (value === undefined) delete entry[prop];
+      else entry[prop] = value;
+      fichiers[path] = entry;
+    });
+  }
+
+  async moveFileMeta(oldPath, newPath) {
+    const entries = await this.readMetaEntries();
+    if (!entries || !Object.prototype.hasOwnProperty.call(entries, oldPath)) return;
+    await this.editFileMeta((fichiers) => {
+      if (!Object.prototype.hasOwnProperty.call(fichiers, oldPath)) return false;
+      fichiers[newPath] = fichiers[oldPath];
+      delete fichiers[oldPath];
+    });
+  }
+
+  // Notes et fichiers décrits qui pointent vers ce fichier.
+  backlinksOf(path, entries) {
+    const mc = this.app.metadataCache;
+    const out = new Set();
+    for (const [src, targets] of Object.entries(mc.resolvedLinks || {})) {
+      if (src === path || src === JSON_PATH || src === INDEX_PATH) continue;
+      if (targets && targets[path]) out.add(src);
+    }
+    for (const [src, props] of Object.entries(entries || {})) {
+      if (src === path) continue;
+      for (const lp of linksInValue(props)) {
+        const dest = mc.getFirstLinkpathDest(lp, src);
+        if (dest && dest.path === path) out.add(src);
+      }
+    }
+    return [...out].sort(comparePaths);
+  }
+
+  domainPages(dossier) {
+    const folder = this.app.vault.getAbstractFileByPath(`${DOMAINS_ROOT}/${dossier}`);
+    if (!(folder instanceof obsidian.TFolder)) return [];
+    return folder.children.filter((c) => c instanceof obsidian.TFile && c.extension === "md").sort((a, b) => comparePaths(nameKey(a.basename), nameKey(b.basename)));
+  }
+
+  // Lien vers la page du domaine, créée si besoin (comme le module « Propriétés de domaine » pour les notes).
+  async domainLink(dossier, name) {
+    if (/^\[\[.+\]\]$/.test(name)) return name;
+    const folder = this.app.vault.getAbstractFileByPath(`${DOMAINS_ROOT}/${dossier}`);
+    if (!(folder instanceof obsidian.TFolder)) return name;
+    let page = this.domainPages(dossier).find((p) => nameKey(p.basename) === nameKey(name));
+    if (!page) {
+      if (name.startsWith(".") || /[\\/:#^\[\]|?*"<>]/.test(name)) throw new Error("caractère interdit dans un nom de page");
+      page = await this.app.vault.create(`${folder.path}/${name}.md`, `---\ntype: ${dossier.toLowerCase()}\n---\n`);
+      new obsidian.Notice(`Page créée : ${dossier} / ${name}`);
+    }
+    return `[[${page.path.replace(/\.md$/, "")}|${page.basename}]]`;
   }
 
   onunload() {
@@ -2251,4 +2816,4 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
 module.exports = VaultIndexPlugin;
 module.exports.default = VaultIndexPlugin;
-module.exports.__internals = { buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase };
+module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase };

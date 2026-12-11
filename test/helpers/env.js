@@ -58,6 +58,10 @@ class Plugin {
     this.commands.push(cmd);
   }
   registerMarkdownCodeBlockProcessor() {}
+  // Panneau « Propriétés du fichier » (0.13.0) : enregistré mais jamais ouvert dans les tests.
+  registerView() {}
+  registerDomEvent() {}
+  register() {}
   async loadData() {
     return null;
   }
@@ -72,6 +76,13 @@ class Plugin {
 class MarkdownRenderChild {
   constructor(el) {
     this.containerEl = el;
+  }
+}
+
+// Vue d'Obsidian (panneau « Propriétés du fichier », 0.13.0) : seul l'héritage est nécessaire au chargement.
+class ItemView {
+  constructor(leaf) {
+    this.leaf = leaf;
   }
 }
 
@@ -100,7 +111,7 @@ function parseYaml(text) {
   return JSON.parse(JSON.stringify(yamlRegistry.get(text)));
 }
 
-const obsidian = { Plugin, Notice, MarkdownRenderChild, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, __notices: notices };
+const obsidian = { Plugin, Notice, MarkdownRenderChild, ItemView, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, __notices: notices };
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
@@ -179,6 +190,17 @@ function createApp() {
     plugins: { plugins: {} },
     workspace: {
       ready: false,
+      // Événements de l'espace de travail (panneau « Propriétés du fichier », 0.13.0).
+      _events: new Events(),
+      on(name, cb) {
+        return this._events.on(name, cb);
+      },
+      getLeavesOfType() {
+        return [];
+      },
+      getActiveFile() {
+        return null;
+      },
       onLayoutReady(cb) {
         if (this.ready) cb();
         else layout.push(cb);

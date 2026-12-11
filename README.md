@@ -17,7 +17,17 @@ Les PDF, images et autres fichiers non Markdown n'ont pas de frontmatter. Leurs 
 { "fichiers": { "<chemin du fichier>": { "<propriété>": <valeur> } } }
 ```
 
-Ces propriétés sont ajoutées à l'index pour chaque fichier décrit. Les liens `[[...]]` qu'elles contiennent comptent comme liens sortants du fichier, et donc comme rétroliens des notes visées. Dans le tableau, ces propriétés sont en lecture seule : elles se modifient dans le fichier JSON.
+Ces propriétés sont ajoutées à l'index pour chaque fichier décrit. Les liens `[[...]]` qu'elles contiennent comptent comme liens sortants du fichier, et donc comme rétroliens des notes visées. Dans le tableau, ces propriétés sont en lecture seule : elles se modifient avec le panneau « Propriétés du fichier » (voir plus bas) ou directement dans le fichier JSON.
+
+## Panneau « Propriétés du fichier »
+
+Les PDF, images et autres fichiers non Markdown ont leur propre panneau de propriétés, avec les mêmes champs que les notes : Résumé, Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes. Les choix faits dans le panneau sont écrits dans `Métadonnées des fichiers.json`.
+
+- Pour les champs Format, Sujet, Méthode, Aréa, Casquette et Personnes, le panneau propose les pages qui existent déjà dans le dossier correspondant de `2 Domaines` (par exemple `2 Domaines/Personne`). Un nom qui n'existe pas encore crée la nouvelle page à cet endroit.
+- Le panneau montre aussi les liens sortants du fichier et ses rétroliens (les notes qui pointent vers lui).
+- Un fichier renommé ou déplacé garde ses propriétés.
+
+Pour l'ouvrir, utiliser la commande « Index du coffre : Afficher les propriétés et liaisons du fichier », ou « Propriétés et liaisons » dans le menu du fichier (clic droit sur ordinateur, « ⋯ » puis « Propriétés et liaisons » sur iPhone). Le panneau ne s'ouvre pas encore tout seul à l'ouverture d'un PDF ou d'une image : il faut passer par la commande.
 
 ## Propriétés des pages en colonnes
 
@@ -42,7 +52,7 @@ Non pris en charge : `this` (dépend de l'endroit où la Base est affichée), ex
 
 ## Installation
 
-Copier `plugin/manifest.json` et `plugin/main.js` dans `<coffre>/.obsidian/plugins/index-coffre/`, puis activer « Index du coffre » dans Réglages, Modules complémentaires.
+Copier `plugin/manifest.json`, `plugin/main.js` et `plugin/styles.css` dans `<coffre>/.obsidian/plugins/index-coffre/`, puis activer « Index du coffre » dans Réglages, Modules complémentaires.
 
 ## Tests
 

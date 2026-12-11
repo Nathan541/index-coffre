@@ -167,6 +167,33 @@
 .index-coffre-more-panel .index-coffre-more-end svg, .index-coffre-more-panel .menu-item-icon svg { width: 16px; height: 16px; }
 .index-coffre-more-panel .index-coffre-more-sub .menu-item { padding-left: 32px; }
 
+/* Panneau « Propriétés du fichier » (barre latérale) */
+.index-coffre-fiche { padding: 12px; font-size: var(--font-ui-small); }
+.index-coffre-fiche .index-coffre-icon { display: inline-flex; align-items: center; color: var(--text-muted); }
+.index-coffre-fiche .index-coffre-icon svg { width: 16px; height: 16px; }
+.index-coffre-fiche-titre { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--font-ui-medium); overflow-wrap: anywhere; }
+.index-coffre-fiche-dossier { color: var(--text-muted); margin: 2px 0 12px 24px; }
+.index-coffre-fiche-vide { color: var(--text-muted); padding: 8px 0; }
+.index-coffre-fiche-props { display: grid; grid-template-columns: minmax(80px, 110px) 1fr; gap: 8px 10px; align-items: start; }
+.index-coffre-fiche .index-coffre-prop-key { color: var(--text-muted); padding-top: 6px; }
+.index-coffre-fiche .index-coffre-prop-value { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.index-coffre-fiche .index-coffre-fiche-domaine { flex-direction: column; align-items: stretch; }
+.index-coffre-fiche .index-coffre-input { flex: 1; min-width: 0; width: 100%; font-size: var(--font-ui-small); }
+.index-coffre-fiche textarea.index-coffre-input { min-height: 64px; resize: vertical; }
+.index-coffre-fiche-liens { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.index-coffre-fiche-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 999px; background: hsla(var(--interactive-accent-hsl), 0.15); }
+.index-coffre-fiche a.index-coffre-fiche-lien { text-decoration: none; color: var(--text-normal); }
+.index-coffre-fiche a.index-coffre-fiche-lien:hover { text-decoration: underline; }
+.index-coffre-fiche a.index-coffre-fiche-lien.is-unresolved { color: var(--text-muted); font-style: italic; }
+.index-coffre-fiche-liaisons a.index-coffre-fiche-lien { padding: 1px 8px; border-radius: 999px; background: var(--background-modifier-hover); }
+.index-coffre-fiche button.index-coffre-fiche-retirer { padding: 2px; height: auto; min-height: 0; }
+.index-coffre-fiche button.index-coffre-fiche-retirer svg { width: 12px; height: 12px; }
+.index-coffre-fiche-aucun { color: var(--text-faint); padding-top: 6px; }
+.index-coffre-fiche .index-coffre-add { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.index-coffre-fiche .index-coffre-add .index-coffre-input { flex: 1 1 120px; }
+.index-coffre-fiche-section { font-weight: 600; margin: 16px 0 8px; padding-top: 12px; border-top: 1px solid var(--background-modifier-border); }
+.is-mobile .index-coffre-fiche .index-coffre-input { font-size: 16px; min-height: 40px; }
+
 /* Vraie vue liste : tout tient dans la largeur, le texte trop long est coupé par « … » */
 .index-coffre .index-coffre-scroll.is-fit { overflow-x: hidden; }
 .index-coffre .index-coffre-item { overflow: hidden; }
