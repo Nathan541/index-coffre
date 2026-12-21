@@ -775,11 +775,11 @@ function linksInValue(v, out) {
   return list;
 }
 
-// Lit « Métadonnées des fichiers.json » (à la racine de préférence, sinon le premier trouvé).
+// Lit « Métadonnées des fichiers.json » (dans « 3 Ressources » de préférence, sinon le plus proche de la racine).
 async function readFileMeta(app) {
   const candidates = app.vault.getFiles().filter((f) => f.name === META_NAME);
   if (candidates.length === 0) return null;
-  candidates.sort((a, b) => a.path.split("/").length - b.path.split("/").length || comparePaths(a.path, b.path));
+  candidates.sort((a, b) => (b.path === META_DEFAULT_PATH) - (a.path === META_DEFAULT_PATH) || a.path.split("/").length - b.path.split("/").length || comparePaths(a.path, b.path));
   const file = candidates[0];
   try {
     const text = await app.vault.cachedRead(file);
@@ -1248,14 +1248,16 @@ function buildRows(d) {
       chemin: n.chemin, nom: labelOf(n.chemin), type: "Note", dossier: n.dossier || "",
       statut: propText(p.statut !== undefined ? p.statut : p.status), tags: (n.tags || []).join(", "),
       resume: n.vide ? `Note vide${n.resume ? ` · ${n.resume}` : ""}` : n.resume !== undefined ? n.resume : propText(p.resume !== undefined ? p.resume : p["résumé"]),
-      liens: n.liens_sortants || [], retroliens: n.retroliens || [], lien: true,
+      resumeSource: n.resume_source || "", remplies: (n.proprietes_remplies || []).join(", "),
+      taille: typeof n.taille === "number" ? n.taille : null, texte: typeof n.taille_texte === "number" ? n.taille_texte : null,
+      liens: n.liens_sortants || [], absents: n.liens_absents || [], retroliens: n.retroliens || [], lien: true,
       cree: n.cree || "", modifie: n.modifie || ""
     }, p));
   }
   for (const f of d.autres_fichiers || []) {
     const p = f.proprietes || {};
     const tags = propText(p.tags);
-    rows.push(withPageProps({ chemin: f.chemin, nom: labelOf(f.chemin), type: f.format || "Fichier", dossier: f.dossier || "", statut: propText(p.statut !== undefined ? p.statut : p.status), tags, resume: propText(p.resume !== undefined ? p.resume : p["résumé"]), liens: f.liens_sortants || [], retroliens: f.retroliens || [], lien: true, cree: f.cree || "", modifie: f.modifie || "" }, p));
+    rows.push(withPageProps({ chemin: f.chemin, nom: labelOf(f.chemin), type: f.format || "Fichier", dossier: f.dossier || "", statut: propText(p.statut !== undefined ? p.statut : p.status), tags, resume: propText(p.resume !== undefined ? p.resume : p["résumé"]), remplies: Object.keys(p).join(", "), taille: typeof f.taille === "number" ? f.taille : null, texte: null, liens: f.liens_sortants || [], absents: f.liens_absents || [], retroliens: f.retroliens || [], lien: true, cree: f.cree || "", modifie: f.modifie || "" }, p));
   }
   for (const b of d.bases || []) {
     let resume;
@@ -1266,10 +1268,10 @@ function buildRows(d) {
       return `${v.nom || "Vue"} (${VIEW_TYPES[v.affichage] || v.affichage || "?"}) : ${n}`;
     }).join(" · ");
     if (b.filtres) resume = `Filtres : ${b.filtres} · ${resume}`;
-    rows.push({ chemin: b.chemin, nom: b.nom, type: "Base", dossier: folderOf(b.chemin), statut: "", tags: "", resume, liens: [], retroliens: b.retroliens || [], lien: true, cree: b.cree || "", modifie: b.modifie || "" });
+    rows.push({ chemin: b.chemin, nom: b.nom, type: "Base", dossier: folderOf(b.chemin), statut: "", tags: "", resume, remplies: "", taille: typeof b.taille === "number" ? b.taille : null, texte: null, liens: [], absents: [], retroliens: b.retroliens || [], lien: true, cree: b.cree || "", modifie: b.modifie || "" });
   }
   for (const m of d.liens_absents || []) {
-    rows.push({ chemin: null, nom: m.lien, type: "Lien absent", dossier: "", statut: "", tags: "", resume: "Page citée mais pas encore créée", liens: [], retroliens: m.cite_dans || [], lien: false, cree: "", modifie: "" });
+    rows.push({ chemin: null, nom: m.lien, type: "Lien absent", dossier: "", statut: "", tags: "", resume: "Page citée mais pas encore créée", remplies: "", taille: null, texte: null, liens: [], absents: [], retroliens: m.cite_dans || [], lien: false, cree: "", modifie: "" });
   }
   return rows;
 }
@@ -1281,13 +1283,29 @@ const COLUMNS = [
   { key: "statut", label: "Statut" },
   { key: "tags", label: "Tags" },
   { key: "resume", label: "Résumé" },
+  { key: "remplies", label: "Propriétés remplies" },
   ...PAGE_PROPS.map((c) => ({ key: `p:${c.prop}`, label: c.label, prop: true })),
   { key: "liens", label: "Liens sortants" },
+  { key: "absents", label: "Liens absents" },
   { key: "retroliens", label: "Rétroliens" },
+  { key: "taille", label: "Taille", num: true },
+  { key: "texte", label: "Texte (caractères)", num: true },
   { key: "modifie", label: "Modifié", date: true },
   { key: "cree", label: "Créé", date: true }
 ];
 const DATE_KEYS = ["modifie", "cree"];
+const NUM_KEYS = ["taille", "texte"];
+// 512 → « 512 octets », 2300 → « 2,2 Ko », 3 400 000 → « 3,2 Mo ».
+function sizeLabel(n) {
+  if (typeof n !== "number") return "";
+  if (n < 1024) return `${n} octet${n > 1 ? "s" : ""}`;
+  const ko = n / 1024;
+  if (ko < 1024) return `${ko.toFixed(1).replace(".", ",")} Ko`;
+  return `${(ko / 1024).toFixed(1).replace(".", ",")} Mo`;
+}
+function numLabel(n) {
+  return typeof n === "number" ? n.toLocaleString("fr-FR") : "";
+}
 const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 // « 2026-11-30 10:41 » → « 30 nov. 2026 » (avec l'heure si demandé).
 function dateLabel(text, withTime) {
@@ -1301,6 +1319,7 @@ function sortValue(row, key) {
   const v = row[key];
   // Sans date : toujours en fin de liste, quel que soit le sens.
   if (DATE_KEYS.includes(key)) return v || null;
+  if (NUM_KEYS.includes(key)) return typeof v === "number" ? v : null;
   if (Array.isArray(v)) return v.length;
   if (key === "dossier") return folderLabel(v).toLowerCase();
   return String(v || "").toLowerCase();
@@ -1435,7 +1454,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       if (s.types.length && !s.types.includes(r.type)) return false;
       if (s.dossier && topFolder(r) !== s.dossier) return false;
       if (s.statut && r.statut !== s.statut) return false;
-      if (q && ![r.nom, r.chemin || "", r.type, r.dossier, r.statut, r.tags, r.resume, ...PAGE_PROPS.map((c) => r[`p:${c.prop}`] || "")].join(" ").toLowerCase().includes(q)) return false;
+      if (q && ![r.nom, r.chemin || "", r.type, r.dossier, r.statut, r.tags, r.resume, r.remplies || "", ...(r.absents || []), ...PAGE_PROPS.map((c) => r[`p:${c.prop}`] || "")].join(" ").toLowerCase().includes(q)) return false;
       return true;
     });
     const k = s.sortKey;
@@ -1557,7 +1576,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.plugin.saveViewState();
     el.empty();
     const t = this.data.totaux || {};
-    el.createEl("p", { cls: "index-coffre-meta", text: `Mis à jour : ${this.data.mis_a_jour || "?"} · ${t.notes || 0} notes · ${t.autres_fichiers || 0} autres fichiers · ${t.bases || 0} bases` });
+    el.createEl("p", { cls: "index-coffre-meta", text: `Mis à jour : ${this.data.mis_a_jour || "?"} · ${t.notes || 0} notes (dont ${t.notes_vides || 0} vides) · ${t.autres_fichiers || 0} autres fichiers · ${t.bases || 0} bases` });
 
     const bar = el.createDiv({ cls: "index-coffre-bar" });
     const sortCol = COLUMNS.find((c) => c.key === s.sortKey) || COLUMNS[0];
@@ -1583,7 +1602,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
         if (c.date && !COLUMNS[i - 1].date) menu.addSeparator();
         menu.addItem((it) => {
           it.setTitle(c.date ? `Date ${c.key === "cree" ? "de création" : "de modification"}` : c.label).setChecked(s.sortKey === c.key).onClick(() => {
-            if (s.sortKey !== c.key) s.sortDir = c.date ? -1 : 1;
+            if (s.sortKey !== c.key) s.sortDir = c.date || c.num ? -1 : 1;
             s.sortKey = c.key;
             this.renderAll();
           });
@@ -1885,7 +1904,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
         if (s.sortKey === col.key) s.sortDir = -s.sortDir;
         else {
           s.sortKey = col.key;
-          s.sortDir = col.date ? -1 : 1;
+          s.sortDir = col.date || col.num ? -1 : 1;
         }
         this.plugin.saveViewState();
         this.renderAll();
@@ -2074,12 +2093,19 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       if (r.statut) st.createSpan({ cls: "index-coffre-pill", text: r.statut });
     }
     if (on("tags")) tr.createEl("td", { text: r.tags });
-    if (on("resume")) tr.createEl("td", { cls: "index-coffre-resume", text: r.resume });
+    if (on("resume")) {
+      const td = tr.createEl("td", { cls: "index-coffre-resume", text: r.resume });
+      if (r.resumeSource) td.setAttr("title", r.resumeSource === "propriete" ? "Résumé tiré de la propriété « resume »" : "Résumé tiré du début du texte");
+    }
+    if (on("remplies")) tr.createEl("td", { text: r.remplies || "" });
     for (const c of PAGE_PROPS) if (on(`p:${c.prop}`)) tr.createEl("td", { text: r[`p:${c.prop}`] || "" });
     if (on("liens")) this.links(tr.createEl("td"), r.liens);
+    if (on("absents")) tr.createEl("td", { cls: "index-coffre-missing", text: (r.absents || []).join(", ") });
     if (on("retroliens")) this.links(tr.createEl("td"), r.retroliens);
-    if (on("modifie")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.modifie) });
-    if (on("cree")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.cree) });
+    if (on("taille")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: sizeLabel(r.taille), attr: typeof r.taille === "number" ? { title: `${numLabel(r.taille)} octets` } : {} });
+    if (on("texte")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: numLabel(r.texte) });
+    if (on("modifie")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.modifie, true) });
+    if (on("cree")) tr.createEl("td", { cls: "index-coffre-nowrap index-coffre-date", text: dateLabel(r.cree, true) });
     tr.addEventListener("click", (e) => this.onItemClick(e, r, tr));
     if (open && !selecting) {
       const dtr = body.createEl("tr", { cls: "index-coffre-detail-row" });
@@ -2187,7 +2213,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
 // ---------------------------------------------------------------------------
 
 const META_VIEW = "index-coffre-proprietes-fichier";
-const META_DEFAULT_PATH = `00 Boîte de réception/${META_NAME}`;
+const META_DEFAULT_PATH = `3 Ressources/${META_NAME}`;
 const META_DESCRIPTION =
   "Propriétés des fichiers qui ne sont pas des notes Markdown (PDF, images...). Même structure que les propriétés des notes. Clé = chemin du fichier depuis la racine du coffre. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers.";
 const DOMAINS_ROOT = "2 Domaines";
@@ -2635,10 +2661,10 @@ class VaultIndexPlugin extends obsidian.Plugin {
     if (focus) ws.setActiveLeaf(leaf, { focus: true });
   }
 
-  // Le fichier « Métadonnées des fichiers.json » : à la racine de préférence, sinon le premier trouvé.
+  // Le fichier « Métadonnées des fichiers.json » : dans « 3 Ressources » de préférence, sinon le plus proche de la racine.
   metaFile() {
     const candidates = this.app.vault.getFiles().filter((f) => f.name === META_NAME);
-    candidates.sort((a, b) => a.path.split("/").length - b.path.split("/").length || comparePaths(a.path, b.path));
+    candidates.sort((a, b) => (b.path === META_DEFAULT_PATH) - (a.path === META_DEFAULT_PATH) || a.path.split("/").length - b.path.split("/").length || comparePaths(a.path, b.path));
     return candidates[0] || null;
   }
 

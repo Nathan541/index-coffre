@@ -11,7 +11,7 @@ Les valeurs sont écrites en code (entre accents graves). Obsidian n'y voit ni l
 
 ## Métadonnées des fichiers
 
-Les PDF, images et autres fichiers non Markdown n'ont pas de frontmatter. Leurs propriétés se décrivent dans un fichier `Métadonnées des fichiers.json` (à la racine de préférence, sinon le premier trouvé dans le coffre), de la forme :
+Les PDF, images et autres fichiers non Markdown n'ont pas de frontmatter. Leurs propriétés se décrivent dans un fichier `Métadonnées des fichiers.json` (dans « 3 Ressources » de préférence, sinon le plus proche de la racine du coffre, et créé dans « 3 Ressources » s'il n'existe pas), de la forme :
 
 ```json
 { "fichiers": { "<chemin du fichier>": { "<propriété>": <valeur> } } }
