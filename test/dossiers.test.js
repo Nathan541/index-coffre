@@ -15,7 +15,7 @@ function vault(meta) {
   app.addFolder("3 Ressources");
   app.addNote("1 Projets/Projet A/Projet A.md", { fm: { resume: "Refonte" } });
   app.addNote("1 Projets/Projet B/Cahier des charges.md");
-  app.addNote("2 Domaines/Personne/Solveig.md");
+  app.addNote("2 Domaines/Personne/Camille.md");
   app.addFile("1 Projets/Projet A/maquette.png", "PNG");
   app.addFile("Bases/Projets.canvas", "{}");
   app.addFile(META, JSON.stringify(meta));
@@ -24,13 +24,13 @@ function vault(meta) {
 
 const SAMPLE = {
   fichiers: {
-    "1 Projets/Projet A/maquette.png": { personnes: ["[[2 Domaines/Personne/Solveig|Solveig]]"] },
+    "1 Projets/Projet A/maquette.png": { personnes: ["[[2 Domaines/Personne/Camille|Camille]]"] },
     "Bases/Projets.canvas": { resume: "Plan des projets" },
     // Dossier rangé par erreur dans « fichiers » : reconnu comme dossier.
     "1 Projets/Projet B": { "état": "En cours" }
   },
   dossiers: {
-    "1 Projets/Projet A": { "état": "Archivé", personnes: ["[[2 Domaines/Personne/Solveig|Solveig]]"] },
+    "1 Projets/Projet A": { "état": "Archivé", personnes: ["[[2 Domaines/Personne/Camille|Camille]]"] },
     "1 Projets/Disparu": { "état": "Archivé" }
   }
 };
@@ -44,14 +44,14 @@ test("dossiers : propriétés, liens et rétroliens dans l'index", async () => {
   assert.equal(k.nom, "Projet A");
   assert.equal(k.dossier, "1 Projets");
   assert.equal(k.proprietes["état"], "Archivé");
-  assert.deepEqual(k.liens_sortants, ["2 Domaines/Personne/Solveig.md"]);
+  assert.deepEqual(k.liens_sortants, ["2 Domaines/Personne/Camille.md"]);
   assert.equal(json.dossiers[1].proprietes["état"], "En cours");
   assert.equal(json.totaux.dossiers_decrits, 2);
   assert.equal(json.metadonnees_fichiers.dossiers_decrits, 3);
   assert.equal(json.metadonnees_fichiers.fichiers_decrits, 2);
-  // Le dossier et l'image pointent tous deux vers Solveig.
-  const solveig = json.notes.find((n) => n.chemin === "2 Domaines/Personne/Solveig.md");
-  assert.deepEqual(solveig.retroliens, ["1 Projets/Projet A", "1 Projets/Projet A/maquette.png"]);
+  // Le dossier et l'image pointent tous deux vers Camille.
+  const camille = json.notes.find((n) => n.chemin === "2 Domaines/Personne/Camille.md");
+  assert.deepEqual(camille.retroliens, ["1 Projets/Projet A", "1 Projets/Projet A/maquette.png"]);
   // Les fichiers de tout type (ici un canvas) gardent leurs propriétés.
   const canvas = json.autres_fichiers.find((f) => f.chemin === "Bases/Projets.canvas");
   assert.equal(canvas.proprietes.resume, "Plan des projets");
@@ -65,7 +65,7 @@ test("dossiers : lignes du tableau avec l'état en statut", async () => {
   assert.equal(row.type, "Dossier");
   assert.equal(row.statut, "Archivé");
   assert.equal(row.estDossier, true);
-  assert.equal(row["p:personnes"], "Solveig");
+  assert.equal(row["p:personnes"], "Camille");
 });
 
 test("dossiers : écrire, déplacer et renommer la note d'état", async () => {
@@ -73,13 +73,13 @@ test("dossiers : écrire, déplacer et renommer la note d'état", async () => {
   const plugin = await loadPlugin(app);
   const read = () => JSON.parse(app.vault.contents.get(META));
   const kino = app.vault.getAbstractFileByPath("1 Projets/Projet A");
-  const monstud = app.vault.getAbstractFileByPath("1 Projets/Projet B");
+  const projetB = app.vault.getAbstractFileByPath("1 Projets/Projet B");
 
   await plugin.setMetaProp(kino, "resume", "Ancien client");
-  assert.deepEqual(read().dossiers["1 Projets/Projet A"], { "état": "Archivé", personnes: ["[[2 Domaines/Personne/Solveig|Solveig]]"], resume: "Ancien client" });
+  assert.deepEqual(read().dossiers["1 Projets/Projet A"], { "état": "Archivé", personnes: ["[[2 Domaines/Personne/Camille|Camille]]"], resume: "Ancien client" });
 
   // L'entrée rangée dans « fichiers » passe dans « dossiers » à la première modification.
-  await plugin.setMetaProp(monstud, "état", "Archivé");
+  await plugin.setMetaProp(projetB, "état", "Archivé");
   assert.equal(read().fichiers["1 Projets/Projet B"], undefined);
   assert.equal(read().dossiers["1 Projets/Projet B"]["état"], "Archivé");
 

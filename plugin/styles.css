@@ -180,6 +180,7 @@
 .index-coffre-fiche .index-coffre-prop-key { color: var(--text-muted); padding-top: 6px; }
 .index-coffre-fiche .index-coffre-prop-value { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .index-coffre-fiche .index-coffre-fiche-domaine { flex-direction: column; align-items: stretch; }
+.index-coffre-fiche-ligne { display: flex; align-items: center; gap: 6px; }
 .index-coffre-fiche .index-coffre-input { flex: 1; min-width: 0; width: 100%; font-size: var(--font-ui-small); }
 .index-coffre-fiche textarea.index-coffre-input { min-height: 64px; resize: vertical; }
 .index-coffre-fiche-liens { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }

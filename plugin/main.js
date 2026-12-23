@@ -18,10 +18,26 @@ const INDEX_PATH = "Index du coffre.md";
 const JSON_PATH = "Index du coffre.json";
 const DELAY_MS = 5000;
 const DATE_LINE_PREFIX = "Mis à jour : ";
-// Fichier central des propriétés des fichiers non Markdown (PDF, images…) et des dossiers, cherché partout dans le coffre.
-// Forme : { "fichiers": { "<chemin du fichier>": { "<propriété>": <valeur>, ... } },
+// Fichier central des propriétés des notes, des autres fichiers (PDF, images…) et des dossiers, cherché partout dans le coffre.
+// Forme : { "proprietes_des_notes": "json", "notes_exclues": ["<dossier ou note>"],
+//           "fichiers": { "<chemin du fichier ou de la note>": { "<propriété>": <valeur>, ... } },
 //           "dossiers": { "<chemin du dossier>": { "<propriété>": <valeur>, ... } } }.
+// « proprietes_des_notes » vaut « json » après la commande « Déplacer les propriétés des notes dans le JSON » :
+// les propriétés des notes sont alors écrites ici et plus dans l'en-tête des notes. Sans cette clé, rien ne change
+// pour les notes. La clé est dans ce fichier, et pas dans les réglages du module, pour valoir sur tous les appareils.
 const META_NAME = "Métadonnées des fichiers.json";
+const META_DEFAULT_PATH = `3 Ressources/${META_NAME}`;
+const NOTES_KEY = "proprietes_des_notes";
+const NOTES_JSON = "json";
+const EXCLUDED_KEY = "notes_exclues";
+// Les modèles gardent leur en-tête : il sert à créer les nouvelles notes.
+const DEFAULT_EXCLUDED = ["3 Ressources/Modèles"];
+// En-têtes d'origine, au caractère près, pour pouvoir revenir en arrière.
+const HEADERS_NAME = "En-têtes d'origine des notes.json";
+// Dossier des rapports de migration.
+const REPORT_FOLDER = "00 Boîte de réception";
+// Événement envoyé quand des propriétés changent dans le JSON (écouté par les autres modules).
+const PROPS_EVENT = "index-coffre:proprietes";
 
 // ---------------------------------------------------------------------------
 // Expressions des filtres de Bases
@@ -793,7 +809,125 @@ function splitMeta(app, data) {
     else entries[path] = props;
   }
   for (const [path, props] of Object.entries(dossiers)) folders[path] = props;
-  return { entries, folders };
+  return {
+    entries,
+    folders,
+    notesInJson: !!data && data[NOTES_KEY] === NOTES_JSON,
+    excluded: data && Array.isArray(data[EXCLUDED_KEY]) ? data[EXCLUDED_KEY].filter((x) => typeof x === "string" && x) : DEFAULT_EXCLUDED.slice()
+  };
+}
+
+const isNotePath = (path) => /\.md$/i.test(String(path));
+
+// Vrai si la note garde son en-tête : page de l'index, modèles et exceptions listées dans le JSON.
+function keepsHeader(path, excluded) {
+  if (path === INDEX_PATH) return true;
+  return (excluded || DEFAULT_EXCLUDED).some((e) => {
+    const x = e.replace(/\/+$/, "");
+    return path === x || path.startsWith(`${x}/`);
+  });
+}
+
+// Réunit les propriétés du JSON et celles d'un en-tête encore présent (note pas encore déplacée, ou note
+// écrite depuis par un autre outil). L'en-tête, plus récent, l'emporte s'il est rempli. Les listes sont réunies.
+function mergeProps(json, header) {
+  const out = Object.assign({}, json || {});
+  for (const k of Object.keys(header || {})) {
+    const h = header[k];
+    if (!Object.prototype.hasOwnProperty.call(out, k) || isEmptyValue(out[k])) out[k] = h;
+    else if (Array.isArray(h) && Array.isArray(out[k])) {
+      const seen = new Set(out[k].map((x) => JSON.stringify(x)));
+      out[k] = out[k].concat(h.filter((x) => !seen.has(JSON.stringify(x))));
+    } else if (!isEmptyValue(h)) out[k] = h;
+  }
+  return out;
+}
+
+// Vrai si la valeur est gardée telle quelle par le JSON.
+function jsonSafe(v) {
+  if (v === null || typeof v === "string" || typeof v === "boolean") return true;
+  if (typeof v === "number") return Number.isFinite(v);
+  if (Array.isArray(v)) return v.every(jsonSafe);
+  if (typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.values(v).every(jsonSafe);
+  return false;
+}
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameValue(a[k], b[k]));
+  }
+  return false;
+}
+
+// Sépare l'en-tête (« --- … --- », retour à la ligne compris) du reste de la note. null s'il n'y en a pas.
+function splitHeader(text) {
+  let end = -1;
+  let yaml = "";
+  if (typeof obsidian.getFrontMatterInfo === "function") {
+    const info = obsidian.getFrontMatterInfo(text);
+    if (!info || !info.exists) return null;
+    end = info.contentStart;
+    yaml = info.frontmatter;
+  } else {
+    const m = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+    if (!m) return null;
+    end = m[0].length;
+    yaml = m[1] || "";
+  }
+  return { raw: text.slice(0, end), yaml, body: text.slice(end) };
+}
+// Propriétés d'un en-tête. Erreur si le YAML est invalide ou contient une valeur que le JSON ne garde pas.
+function parseHeader(yaml) {
+  const v = String(yaml).trim() ? obsidian.parseYaml(yaml) : {};
+  if (v === null || v === undefined) return {};
+  if (!isPlainObject(v)) throw new Error("l'en-tête n'est pas une liste de propriétés");
+  if (!jsonSafe(v)) throw new Error("une valeur ne peut pas être écrite en JSON");
+  return v;
+}
+
+// Remplace dans les liens [[...]] d'une valeur la cible oldPath par newPath (fichier ou dossier renommé).
+// stale(lien) dit si un lien court, par exemple [[Camille]], ne mène plus à rien depuis le changement.
+function renameInValue(v, oldPath, newPath, folder, stale) {
+  if (typeof v === "string") {
+    const bare = (p) => p.replace(/\.md$/i, "");
+    const oldName = labelOf(oldPath);
+    const newName = labelOf(newPath);
+    return v.replace(/(!?\[\[)([^\]|#^]+)([#^][^\]|]*)?(\|[^\]]*)?\]\]/g, (all, open, link, sub, alias) => {
+      const lp = link.trim();
+      const target = (p) => `${open}${p}${sub || ""}${alias && alias.slice(1).trim() === oldName ? `|${newName}` : alias || ""}]]`;
+      if (folder) return lp.startsWith(`${oldPath}/`) ? `${open}${newPath}${lp.slice(oldPath.length)}${sub || ""}${alias || ""}]]` : all;
+      if (lp === oldPath) return target(newPath);
+      if (lp === bare(oldPath)) return target(bare(newPath));
+      if (`/${bare(oldPath)}`.endsWith(`/${bare(lp)}`) && stale(lp)) return `${open}${bare(newPath)}${sub || ""}${alias || `|${newName}`}]]`;
+      return all;
+    });
+  }
+  if (Array.isArray(v)) return v.map((x) => renameInValue(x, oldPath, newPath, folder, stale));
+  if (isPlainObject(v)) {
+    const out = {};
+    for (const k of Object.keys(v)) out[k] = renameInValue(v[k], oldPath, newPath, folder, stale);
+    return out;
+  }
+  return v;
+}
+
+function sortKeys(obj) {
+  const out = {};
+  for (const k of Object.keys(obj).sort(comparePaths)) out[k] = obj[k];
+  return out;
+}
+
+// Tags écrits dans les propriétés « tags » ou « tag » (liste, ou texte séparé par des virgules ou des espaces).
+function tagsInProps(props) {
+  const out = [];
+  for (const key of ["tags", "tag"]) {
+    const v = (props || {})[key];
+    const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,\s]+/) : [];
+    for (const t of list) if (typeof t === "string" && t.trim()) out.push(t.trim());
+  }
+  return out;
 }
 
 // Lit « Métadonnées des fichiers.json » (dans « 3 Ressources » de préférence, sinon le plus proche de la racine).
@@ -807,7 +941,7 @@ async function readFileMeta(app) {
     const data = text.trim() ? JSON.parse(text) : {};
     return Object.assign({ path: file.path, error: null }, splitMeta(app, data));
   } catch (err) {
-    return { path: file.path, entries: {}, folders: {}, error: err && err.message ? err.message : String(err) };
+    return { path: file.path, entries: {}, folders: {}, notesInJson: false, excluded: DEFAULT_EXCLUDED.slice(), error: err && err.message ? err.message : String(err) };
   }
 }
 
@@ -828,16 +962,21 @@ function createEnv(app, options) {
     if (isOwn(src)) continue;
     unresolvedLinks[src] = Object.assign({}, targets);
   }
-  // Propriétés des fichiers non Markdown et des dossiers, lues dans « Métadonnées des fichiers.json ».
+  // Propriétés des notes, des autres fichiers et des dossiers, lues dans « Métadonnées des fichiers.json ».
   // Leurs liens [[...]] deviennent des liens sortants du fichier ou du dossier, donc des rétroliens de la cible.
   const metaProps = new Map();
+  const noteProps = new Map();
   const folderProps = new Map();
   const fileMeta = opts.fileMeta && opts.fileMeta.entries ? opts.fileMeta.entries : {};
   const folderMeta = opts.fileMeta && opts.fileMeta.folders ? opts.fileMeta.folders : {};
   const described = [];
   for (const [path, props] of Object.entries(fileMeta)) {
-    if (!path || /\.md$/i.test(path) || isOwn(path) || !isPlainObject(props)) continue;
-    metaProps.set(path, cleanFrontmatter(props));
+    if (!path || isOwn(path) || !isPlainObject(props)) continue;
+    if (isNotePath(path)) {
+      // La fiche d'une note supprimée ne compte plus, comme son en-tête aurait disparu avec elle.
+      if (!(app.vault.getAbstractFileByPath(path) instanceof obsidian.TFile)) continue;
+      noteProps.set(path, cleanFrontmatter(props));
+    } else metaProps.set(path, cleanFrontmatter(props));
     described.push([path, props]);
   }
   // Seulement les dossiers qui existent encore dans le coffre.
@@ -903,7 +1042,7 @@ function createEnv(app, options) {
           propsCache.set(file.path, metaProps.get(file.path) || {});
         } else {
           const cache = env.cacheOf(file);
-          propsCache.set(file.path, cleanFrontmatter(cache && cache.frontmatter));
+          propsCache.set(file.path, mergeProps(noteProps.get(file.path), cleanFrontmatter(cache && cache.frontmatter)));
         }
       }
       return propsCache.get(file.path);
@@ -912,6 +1051,7 @@ function createEnv(app, options) {
       if (!tagsCache.has(file.path)) {
         const cache = env.cacheOf(file);
         let tags = cache ? obsidian.getAllTags(cache) || [] : [];
+        if (noteProps.has(file.path)) tags = tags.concat(tagsInProps(noteProps.get(file.path)));
         tags = Array.from(new Set(tags.map((t) => (t.startsWith("#") ? t : `#${t}`)))).sort(comparePaths);
         tagsCache.set(file.path, tags);
       }
@@ -1179,10 +1319,16 @@ function buildJson(data, now) {
   const meta = data.fileMeta;
   const out = {
     description:
-      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des autres fichiers (PDF, images…), des Bases et des dossiers viennent de « Métadonnées des fichiers.json » : leurs liens [[...]] comptent comme liens sortants du fichier ou du dossier et rétroliens de la note visée. La liste dossiers ne contient que les dossiers qui ont des propriétés (par exemple état = Archivé pour un projet archivé) : ces propriétés valent pour le dossier et tout son contenu. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre. Pour chaque note : taille = poids du fichier en octets, taille_texte = nombre de caractères du texte hors propriétés et hors blocs de code vides, vide = true si ce texte est vide (la liste est aussi dans notes_vides), proprietes_remplies = noms des propriétés qui ont une valeur, resume = une ligne tirée de la propriété resume (resume_source = propriete) ou du début du texte (resume_source = texte).",
+      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des notes, des autres fichiers (PDF, images…), des Bases et des dossiers viennent de « Métadonnées des fichiers.json » (pour une note, aussi de son en-tête s'il existe encore) : leurs liens [[...]] comptent comme liens sortants du fichier ou du dossier et rétroliens de la note visée. Si metadonnees_fichiers.proprietes_des_notes vaut « json », les propriétés d'une note se lisent ici ou dans « Métadonnées des fichiers.json », et ne doivent plus être écrites en tête de la note. La liste dossiers ne contient que les dossiers qui ont des propriétés (par exemple état = Archivé pour un projet archivé) : ces propriétés valent pour le dossier et tout son contenu. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre. Pour chaque note : taille = poids du fichier en octets, taille_texte = nombre de caractères du texte hors propriétés et hors blocs de code vides, vide = true si ce texte est vide (la liste est aussi dans notes_vides), proprietes_remplies = noms des propriétés qui ont une valeur, resume = une ligne tirée de la propriété resume (resume_source = propriete) ou du début du texte (resume_source = texte).",
     mis_a_jour: formatDate(now)
   };
-  if (meta) out.metadonnees_fichiers = meta.error ? { chemin: meta.path, erreur: meta.error } : { chemin: meta.path, fichiers_decrits: Object.keys(meta.entries || {}).length, dossiers_decrits: Object.keys(meta.folders || {}).length };
+  if (meta) out.metadonnees_fichiers = meta.error ? { chemin: meta.path, erreur: meta.error } : {
+    chemin: meta.path,
+    proprietes_des_notes: meta.notesInJson ? NOTES_JSON : "en-tête des notes",
+    notes_decrites: Object.keys(meta.entries || {}).filter(isNotePath).length,
+    fichiers_decrits: Object.keys(meta.entries || {}).filter((p) => !isNotePath(p)).length,
+    dossiers_decrits: Object.keys(meta.folders || {}).length
+  };
   const folders = data.folders || [];
   return Object.assign(out, {
     totaux: { notes: data.notes.length, notes_vides: data.notes.filter((n) => n.empty).length, autres_fichiers: data.otherFiles.length, bases: data.bases.length, dossiers_decrits: folders.length },
@@ -1294,7 +1440,7 @@ const PAGE_PROPS = [
   { prop: "casquette", label: "Casquette" },
   { prop: "personnes", label: "Personnes" }
 ];
-// « [[2 Domaines/Personne/Solveig|Solveig]] » → « Solveig ».
+// « [[2 Domaines/Personne/Camille|Camille]] » → « Camille ».
 function propCell(v) {
   return propText(v).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, target, alias) => alias || target.split("/").pop().replace(/\.md$/i, ""));
 }
@@ -2216,12 +2362,11 @@ class IndexRender extends obsidian.MarkdownRenderChild {
       for (const [key, val] of Object.entries(r.props || {})) line(key, (v) => v.setText(propCell(val)));
       if (r.liens.length) line("Liens sortants", (v) => this.links(v, r.liens));
       if (r.retroliens.length) line("Rétroliens", (v) => this.links(v, r.retroliens));
-      td.createEl("p", { cls: "index-coffre-meta", text: file ? "Ouvrez ce fichier : le panneau « Propriétés du fichier » permet de modifier ses propriétés et ses liaisons." : "Crée la page pour pouvoir lui ajouter des propriétés." });
+      td.createEl("p", { cls: "index-coffre-meta", text: file ? "Ouvrez ce fichier : le panneau « Propriétés et rétroliens » permet de modifier ses propriétés et ses liaisons." : "Crée la page pour pouvoir lui ajouter des propriétés." });
       return;
     }
     const cache = this.app.metadataCache.getFileCache(file);
-    const fm = Object.assign({}, (cache && cache.frontmatter) || {});
-    delete fm.position;
+    const fm = mergeProps(this.plugin.jsonProps(file.path), cleanFrontmatter(cache && cache.frontmatter));
     const keys = Object.keys(fm);
     const statuts = [...new Set(this.rows.map((x) => x.statut).filter(Boolean))].sort();
     const listId = `index-coffre-statuts-${Math.random().toString(36).slice(2)}`;
@@ -2229,10 +2374,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     statuts.forEach((v) => dl.createEl("option", { value: v }));
     const save = async (key, value) => {
       try {
-        await this.app.fileManager.processFrontMatter(file, (f) => {
-          if (value === undefined) delete f[key];
-          else f[key] = value;
-        });
+        await this.plugin.setMetaProp(file, key, value);
         new obsidian.Notice(`« ${key} » enregistré dans ${file.basename}.`);
       } catch (err) {
         new obsidian.Notice(`Impossible d'enregistrer : ${err && err.message ? err.message : err}`);
@@ -2294,15 +2436,15 @@ class IndexRender extends obsidian.MarkdownRenderChild {
 }
 
 // ---------------------------------------------------------------------------
-// Panneau « Propriétés du fichier » : propriétés et liaisons des PDF, images… et des dossiers.
-// Les choix sont écrits dans « Métadonnées des fichiers.json ». Pour un dossier, c'est sa « note d'état » :
+// Panneau « Propriétés et rétroliens » : propriétés et liaisons des notes, des PDF, images… et des dossiers.
+// Les choix sont écrits dans « Métadonnées des fichiers.json » (ou dans l'en-tête de la note, tant que les
+// propriétés des notes n'ont pas été déplacées dans le JSON). Pour un dossier, c'est sa « note d'état » :
 // elle s'affiche comme une page, mais n'existe que dans ce fichier.
 // ---------------------------------------------------------------------------
 
 const META_VIEW = "index-coffre-proprietes-fichier";
-const META_DEFAULT_PATH = `3 Ressources/${META_NAME}`;
 const META_DESCRIPTION =
-  "Propriétés des fichiers qui ne sont pas des notes Markdown (PDF, images...) et des dossiers. Même structure que les propriétés des notes. Dans « fichiers », clé = chemin du fichier depuis la racine du coffre. Dans « dossiers », clé = chemin du dossier, et les propriétés valent pour le dossier et tout son contenu. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers et des dossiers.";
+  "Propriétés des notes, des autres fichiers (PDF, images...) et des dossiers. Si « proprietes_des_notes » vaut « json », les propriétés des notes sont écrites ici et plus en tête des notes. Dans « fichiers », clé = chemin du fichier ou de la note (avec .md) depuis la racine du coffre. Dans « dossiers », clé = chemin du dossier, et les propriétés valent pour le dossier et tout son contenu. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers et des dossiers.";
 const DOMAINS_ROOT = "2 Domaines";
 // Mêmes champs que le modèle « Ressource » des notes. Les champs « domaine » relient des pages de 2 Domaines/<dossier>.
 const META_FIELDS = [
@@ -2322,10 +2464,13 @@ const FOLDER_FIELDS = [
   { prop: "resume", label: "Résumé", kind: "texte" }
 ];
 
-// Fichier qui peut recevoir des propriétés : tout type de fichier sauf les notes (qui ont leur frontmatter)
-// et les fichiers du module lui-même.
+// Fichier autre qu'une note qui peut recevoir des propriétés : tous sauf les fichiers du module lui-même.
 function describable(file) {
-  return file instanceof obsidian.TFile && file.extension !== "md" && file.path !== JSON_PATH && file.name !== META_NAME;
+  return file instanceof obsidian.TFile && file.extension !== "md" && file.path !== JSON_PATH && file.name !== META_NAME && file.name !== HEADERS_NAME;
+}
+// Note qui peut recevoir des propriétés : toutes sauf la page de l'index.
+function isNote(file) {
+  return file instanceof obsidian.TFile && file.extension === "md" && file.path !== INDEX_PATH;
 }
 // Dossier qui peut recevoir une note d'état : tous sauf la racine du coffre.
 function describableFolder(folder) {
@@ -2355,7 +2500,7 @@ class FileMetaView extends obsidian.ItemView {
     return META_VIEW;
   }
   getDisplayText() {
-    return this.file instanceof obsidian.TFolder ? "Propriétés du dossier" : "Propriétés du fichier";
+    return this.file instanceof obsidian.TFolder ? "Propriétés du dossier" : "Propriétés et rétroliens";
   }
   getIcon() {
     return "tag";
@@ -2365,11 +2510,19 @@ class FileMetaView extends obsidian.ItemView {
     const ws = this.app.workspace;
     this.registerEvent(ws.on("active-leaf-change", (leaf) => this.followLeaf(leaf)));
     this.registerEvent(ws.on("file-open", () => this.followLeaf(ws.activeLeaf)));
+    const refresh = () => {
+      if (this.editing()) this.pending = true;
+      else this.render();
+    };
     this.registerEvent(
       this.app.vault.on("modify", (f) => {
-        if (!f || f.name !== META_NAME) return;
-        if (this.editing()) this.pending = true;
-        else this.render();
+        if (f && f.name === META_NAME) refresh();
+      })
+    );
+    // Texte ou en-tête de la note affichée modifié : ses liens et ses rétroliens peuvent changer.
+    this.registerEvent(
+      this.app.metadataCache.on("changed", (f) => {
+        if (f && f === this.file) refresh();
       })
     );
     this.registerDomEvent(this.contentEl, "focusout", () =>
@@ -2398,13 +2551,13 @@ class FileMetaView extends obsidian.ItemView {
     const root = leaf.getRoot ? leaf.getRoot() : null;
     if (root && root !== this.app.workspace.rootSplit && !(leaf.view instanceof obsidian.FileView)) return;
     const f = leaf.view instanceof obsidian.FileView ? leaf.view.file : null;
-    this.show(describable(f) ? f : null);
+    this.show(describable(f) || isNote(f) ? f : null);
   }
   show(file) {
     if (file === this.file && this.contentEl.childElementCount > 0) return;
     this.file = file;
     this.focusProp = null;
-    // Titre de l'onglet : « Propriétés du dossier » ou « Propriétés du fichier ».
+    // Titre de l'onglet : « Propriétés du dossier » ou « Propriétés et rétroliens ».
     if (this.leaf && typeof this.leaf.updateHeader === "function") {
       try {
         this.leaf.updateHeader();
@@ -2451,6 +2604,7 @@ class FileMetaView extends obsidian.ItemView {
     const file = this.file;
     const data = file ? await this.plugin.readMetaData() : { entries: {}, folders: {} };
     if (token !== this.renderToken) return;
+    const note = isNote(file);
     const el = this.contentEl;
     el.empty();
     if (!file) {
@@ -2459,15 +2613,16 @@ class FileMetaView extends obsidian.ItemView {
     }
     const isDir = file instanceof obsidian.TFolder;
     const head = el.createDiv({ cls: "index-coffre-fiche-titre" });
-    this.addIconEl(head, isDir ? "folder" : TYPE_ICONS[formatOf(file.extension)] || "file");
-    head.createSpan({ text: file.name });
+    this.addIconEl(head, isDir ? "folder" : note ? "file-text" : TYPE_ICONS[formatOf(file.extension)] || "file");
+    head.createSpan({ text: note ? file.basename : file.name });
     el.createDiv({ cls: "index-coffre-fiche-dossier", text: isDir ? `Dossier · ${folderLabel(folderOf(file.path))}` : folderLabel(folderOf(file.path)) });
     if (data === null) {
       el.createDiv({ cls: "index-coffre-fiche-vide", text: `« ${META_NAME} » est illisible. Corrigez-le avant de modifier les propriétés.` });
       return;
     }
     const fields = fieldsOf(file);
-    const stored = isDir ? data.folders[file.path] : data.entries[file.path];
+    const json = isDir ? data.folders[file.path] : data.entries[file.path];
+    const stored = note ? mergeProps(isPlainObject(json) ? json : {}, this.plugin.headerProps(file)) : json;
     const entry = Object.assign(emptyEntry(fields), isPlainObject(stored) ? stored : {});
     const grid = el.createDiv({ cls: "index-coffre-fiche-props" });
     const row = (label) => {
@@ -2484,8 +2639,10 @@ class FileMetaView extends obsidian.ItemView {
     // Propriétés ajoutées à la main dans le fichier JSON (par exemple statut ou tags).
     for (const key of Object.keys(entry)) {
       if (fields.some((f) => f.prop === key)) continue;
-      const cell = row(key);
-      this.textField(cell, { prop: key }, entry[key], true);
+      const cell = row(key.charAt(0).toUpperCase() + key.slice(1));
+      if (Array.isArray(entry[key]) && entry[key].every((v) => !isPlainObject(v) && !Array.isArray(v))) this.listField(cell, { prop: key }, entry[key], data);
+      else if (entry[key] !== null && typeof entry[key] === "object") cell.createSpan({ cls: "index-coffre-fiche-aucun", text: fmText(entry[key]) });
+      else this.textField(cell, { prop: key }, entry[key], true);
     }
     this.addField(el);
 
@@ -2493,9 +2650,20 @@ class FileMetaView extends obsidian.ItemView {
     // Un dossier n'a pas de rétroliens : Obsidian ne permet pas de lier un dossier.
     const mc = this.app.metadataCache;
     const out = [];
+    const seen = new Set();
+    const addOut = (target, missing) => {
+      if (target === file.path || seen.has(target)) return;
+      seen.add(target);
+      out.push({ target, label: missing ? target.split("/").pop() : labelOf(target), missing });
+    };
     for (const lp of linksInValue(entry)) {
       const dest = mc.getFirstLinkpathDest(lp, file.path);
-      out.push({ target: dest ? dest.path : lp, label: dest ? labelOf(dest.path) : lp.split("/").pop(), missing: !dest });
+      addOut(dest ? dest.path : lp, !dest);
+    }
+    // Note : les liens écrits dans son texte comptent aussi.
+    if (note) {
+      for (const p of Object.keys((mc.resolvedLinks || {})[file.path] || {}).sort(comparePaths)) addOut(p, false);
+      for (const p of Object.keys((mc.unresolvedLinks || {})[file.path] || {}).sort(comparePaths)) addOut(p, true);
     }
     const rel = el.createDiv({ cls: "index-coffre-fiche-liaisons" });
     rel.createDiv({ cls: "index-coffre-fiche-section", text: "Liaisons" });
@@ -2506,7 +2674,7 @@ class FileMetaView extends obsidian.ItemView {
     out.forEach((l) => this.linkChip(outCell, l.target, l.label, l.missing));
     if (!isDir) {
       const back = this.plugin.backlinksOf(file.path, data);
-      relGrid.createDiv({ cls: "index-coffre-prop-key", text: "Rétroliens" });
+      relGrid.createDiv({ cls: "index-coffre-prop-key", text: back.length > 1 ? `Rétroliens (${back.length})` : "Rétroliens" });
       const backCell = relGrid.createDiv({ cls: "index-coffre-prop-value index-coffre-fiche-liens" });
       if (!back.length) backCell.createSpan({ cls: "index-coffre-fiche-aucun", text: "Aucun" });
       back.forEach((p) => this.linkChip(backCell, p, labelOf(p), false));
@@ -2521,7 +2689,7 @@ class FileMetaView extends obsidian.ItemView {
   // Rien d'affiché : rappel de l'usage, et accès direct au dossier de la note ouverte.
   renderEmpty(el) {
     const box = el.createDiv({ cls: "index-coffre-fiche-vide" });
-    box.createDiv({ text: "Ouvrez un fichier qui n'est pas une note (PDF, image…) pour renseigner ses propriétés et ses liaisons. Pour un dossier, choisissez « Propriétés et liaisons » dans son menu." });
+    box.createDiv({ text: "Ouvrez une note ou un fichier (PDF, image…) pour voir et modifier ses propriétés et ses rétroliens. Pour un dossier, choisissez « Propriétés et rétroliens » dans son menu." });
     const active = this.app.workspace.getActiveFile();
     const parent = active ? active.parent : null;
     if (describableFolder(parent)) {
@@ -2541,13 +2709,15 @@ class FileMetaView extends obsidian.ItemView {
   }
   textField(cell, field, value, deletable) {
     const text = fmText(value);
-    const long = field.prop === "resume" || text.length > 40;
+    const long = field.prop === "resume" || text.length > 40 || text.includes("\n");
     const input = long ? cell.createEl("textarea", { cls: "index-coffre-input" }) : cell.createEl("input", { type: "text", cls: "index-coffre-input" });
     input.value = text;
+    // Valeur relue dans le champ : le navigateur peut changer les retours à la ligne.
+    const shown = input.value;
     input.setAttr("data-prop", field.prop);
     input.setAttr("placeholder", Array.isArray(value) ? "Valeurs séparées par des virgules" : "Vide");
     input.addEventListener("blur", () => {
-      if (input.value === text) return;
+      if (input.value === shown) return;
       const v = parseInput(input.value, value);
       this.saveProp(field.prop, v === "" ? null : v);
     });
@@ -2665,6 +2835,56 @@ class FileMetaView extends obsidian.ItemView {
     });
     input.addEventListener("blur", () => add());
   }
+  // Liste quelconque (par exemple « projets » ou « liens ») : une étiquette par valeur, qu'on retire ou qu'on ajoute.
+  // Un nom de note existante devient un lien si la liste contient déjà des liens ou si elle est vide.
+  listField(cell, field, value, data) {
+    const values = value.slice();
+    cell.addClass("index-coffre-fiche-domaine");
+    const chips = cell.createDiv({ cls: "index-coffre-fiche-liens" });
+    const mc = this.app.metadataCache;
+    values.forEach((v, i) => {
+      const lp = linksInValue(v)[0];
+      const dest = lp ? mc.getFirstLinkpathDest(lp, this.file.path) : null;
+      const chip = chips.createSpan({ cls: "index-coffre-fiche-chip" });
+      if (lp) this.linkChip(chip, dest ? dest.path : lp, propCell(v), !dest);
+      else chip.createSpan({ text: propCell(v) });
+      const x = chip.createEl("button", { cls: "index-coffre-fiche-retirer clickable-icon", attr: { "aria-label": `Retirer « ${propCell(v)} »` } });
+      this.addIconEl(x, "x");
+      x.addEventListener("click", () => {
+        values.splice(i, 1);
+        this.saveProp(field.prop, values);
+      });
+    });
+    const links = values.length === 0 || values.some((v) => linksInValue(v).length > 0);
+    const pages = links ? this.app.vault.getMarkdownFiles().filter((f) => f.path !== INDEX_PATH && f !== this.file) : [];
+    const options = links ? [...new Set(pages.map((p) => p.basename))].sort((a, b) => comparePaths(nameKey(a), nameKey(b))) : this.plugin.knownValues(field.prop, data);
+    const listId = `index-coffre-liste-${Math.random().toString(36).slice(2)}`;
+    const dl = cell.createEl("datalist", { attr: { id: listId } });
+    options.forEach((o) => dl.createEl("option", { value: o }));
+    const line = cell.createDiv({ cls: "index-coffre-fiche-ligne" });
+    const input = line.createEl("input", { type: "text", cls: "index-coffre-input", attr: { list: listId, placeholder: "Ajouter…", enterkeyhint: "done" } });
+    input.setAttr("data-prop", field.prop);
+    let done = false;
+    const add = () => {
+      const name = input.value.trim();
+      if (!name || done) return;
+      done = true;
+      const found = links && !/^\[\[/.test(name) ? pages.filter((p) => nameKey(p.basename) === nameKey(name)) : [];
+      const v = found.length ? `[[${found[0].path.replace(/\.md$/i, "")}|${found[0].basename}]]` : name;
+      if (!values.includes(v)) values.push(v);
+      this.focusProp = field.prop;
+      this.saveProp(field.prop, values);
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      add();
+    });
+    input.addEventListener("blur", add);
+    const del = line.createEl("button", { cls: "index-coffre-del clickable-icon", attr: { "aria-label": `Supprimer « ${field.prop} »` } });
+    this.addIconEl(del, "trash-2");
+    del.addEventListener("click", () => this.saveProp(field.prop, undefined));
+  }
   addField(el) {
     const add = el.createDiv({ cls: "index-coffre-add" });
     const k = add.createEl("input", { type: "text", cls: "index-coffre-input", attr: { placeholder: "Nouvelle propriété" } });
@@ -2674,7 +2894,8 @@ class FileMetaView extends obsidian.ItemView {
       const key = k.value.trim();
       if (!key) return;
       const text = v.value.trim();
-      this.saveProp(key, text.includes(",") ? text.split(",").map((x) => x.trim()).filter(Boolean) : text || null);
+      const link = /^\[\[[^\]]+\]\]$/.test(text);
+      this.saveProp(key, link ? [text] : text.includes(",") ? text.split(",").map((x) => x.trim()).filter(Boolean) : text || null);
     });
   }
 }
@@ -2697,10 +2918,19 @@ class VaultIndexPlugin extends obsidian.Plugin {
       const mine = views[DEVICE] || (saved && saved.viewState);
       this.savedViews = views;
       if (mine) this.viewState = Object.assign({}, mine, { open: null });
-      // Ouverture automatique du panneau « Propriétés du fichier » : réglée par appareil.
+      // Ouverture automatique du panneau « Propriétés et rétroliens » : réglée par appareil.
       this.panneauAuto = Object.assign({ ordinateur: true, mobile: false }, (saved && saved.panneauAuto) || {});
     } catch (err) {}
     if (!this.panneauAuto) this.panneauAuto = { ordinateur: true, mobile: false };
+    // Copie en mémoire de « Métadonnées des fichiers.json », pour répondre tout de suite aux autres modules.
+    this.meta = { entries: {}, folders: {}, notesInJson: false, excluded: DEFAULT_EXCLUDED.slice() };
+    this.metaLoaded = false;
+    this.metaQueue = [];
+    this.renames = [];
+    this.deletedNotes = new Set();
+    this.noteActions = new Map();
+    this.busy = false;
+    this.api = this.buildApi();
     this.registerMarkdownCodeBlockProcessor(BLOCK, (src, el, ctx) => {
       ctx.addChild(new IndexRender(el, this, ctx.sourcePath));
     });
@@ -2710,12 +2940,12 @@ class VaultIndexPlugin extends obsidian.Plugin {
       callback: () => this.update({ manual: true })
     });
 
-    // Panneau « Propriétés du fichier » pour les PDF, images et autres fichiers non Markdown.
+    // Panneau « Propriétés et rétroliens » pour les notes, les PDF, les images et les autres fichiers.
     this.lastDescribable = null;
     this.registerView(META_VIEW, (leaf) => new FileMetaView(leaf, this));
     this.addCommand({
       id: "proprietes-fichier",
-      name: "Afficher les propriétés et liaisons du fichier",
+      name: "Afficher les propriétés et rétroliens",
       callback: () => this.revealMetaPanel(true)
     });
     this.addCommand({
@@ -2740,15 +2970,25 @@ class VaultIndexPlugin extends obsidian.Plugin {
         this.revealMetaPanel(true, folder);
       }
     });
+    this.addCommand({
+      id: "proprietes-vers-json",
+      name: "Déplacer les propriétés des notes dans le JSON",
+      callback: () => this.confirmMove(true)
+    });
+    this.addCommand({
+      id: "proprietes-vers-notes",
+      name: "Remettre les propriétés dans les notes",
+      callback: () => this.confirmMove(false)
+    });
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
-        if (!describable(file) && !describableFolder(file)) return;
+        if (!describable(file) && !describableFolder(file) && !isNote(file)) return;
         menu.addItem((it) =>
           it
-            .setTitle("Propriétés et liaisons")
+            .setTitle("Propriétés et rétroliens")
             .setIcon("tag")
             .onClick(() => {
-              if (describable(file)) this.lastDescribable = file;
+              if (!describableFolder(file)) this.lastDescribable = file;
               this.revealMetaPanel(true, file);
             })
         );
@@ -2759,19 +2999,26 @@ class VaultIndexPlugin extends obsidian.Plugin {
       const mc = this.app.metadataCache;
       // Un PDF ou une image déjà ouvert au démarrage est repéré tout de suite.
       const startFile = this.app.workspace.getActiveFile();
-      if (describable(startFile)) this.lastDescribable = startFile;
+      if (describable(startFile) || isNote(startFile)) this.lastDescribable = startFile;
       for (const v of this.app.workspace.getLeavesOfType(META_VIEW).map((l) => l.view)) {
         if (v instanceof FileMetaView && this.lastDescribable) v.show(this.lastDescribable);
       }
       this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => this.onLeafChange(leaf)));
       this.registerEvent(this.app.workspace.on("file-open", () => this.onLeafChange(this.app.workspace.activeLeaf)));
-      // Un fichier ou un dossier décrit qui change de nom ou de place garde ses propriétés.
+      // Une note, un fichier ou un dossier qui change de nom ou de place garde ses propriétés, et les liens
+      // des autres propriétés vers lui sont corrigés (Obsidian ne le fait que dans le texte des notes).
       this.registerEvent(
         vault.on("rename", (file, oldPath) => {
-          if (file instanceof obsidian.TFile && describable(file)) this.moveFileMeta(oldPath, file.path).catch((err) => console.error(LOG, err));
-          else if (describableFolder(file)) this.moveFolderMeta(oldPath, file.path).catch((err) => console.error(LOG, err));
+          if (describable(file) || isNote(file) || describableFolder(file)) this.queueRename(oldPath, file.path, file instanceof obsidian.TFolder);
         })
       );
+      this.registerEvent(vault.on("delete", (file) => isNotePath(file && file.path) && this.deletedNotes.add(file.path)));
+      const onMeta = (file) => {
+        if (file && file.name === META_NAME) this.refreshMeta();
+      };
+      this.registerEvent(vault.on("modify", onMeta));
+      this.registerEvent(vault.on("create", onMeta));
+      this.refreshMeta().then(() => this.onLeafChange(this.app.workspace.activeLeaf));
       this.registerEvent(mc.on("changed", (file) => this.onFileEvent(file && file.path)));
       this.registerEvent(mc.on("resolved", () => this.schedule()));
       this.registerEvent(vault.on("create", (file) => this.onFileEvent(file && file.path)));
@@ -2802,15 +3049,32 @@ class VaultIndexPlugin extends obsidian.Plugin {
     this.saveData({ viewStates: this.savedViews || {}, panneauAuto: this.panneauAuto }).catch((err) => console.error(LOG, err));
   }
 
-  // --- Panneau « Propriétés du fichier » ---
+  // --- Panneau « Propriétés et rétroliens » ---
 
   onLeafChange(leaf) {
     if (!leaf || !(leaf.view instanceof obsidian.FileView)) return;
     const file = leaf.view.file;
+    if (isNote(file)) {
+      this.lastDescribable = file;
+      this.syncNoteAction(leaf.view);
+      return;
+    }
     if (!describable(file)) return;
     const changed = this.lastDescribable !== file;
     this.lastDescribable = file;
     if (changed && this.panneauAuto[DEVICE]) this.revealMetaPanel(false, file);
+  }
+
+  // Bouton en haut de la note qui ouvre le panneau, quand ses propriétés sont dans le JSON.
+  syncNoteAction(view) {
+    if (!obsidian.MarkdownView || !(view instanceof obsidian.MarkdownView) || !view.file) return;
+    const wanted = this.notesInJson(view.file.path);
+    const el = this.noteActions.get(view);
+    if (wanted && !el) this.noteActions.set(view, view.addAction("tag", "Propriétés et rétroliens", () => this.revealMetaPanel(true, view.file)));
+    else if (!wanted && el) {
+      el.remove();
+      this.noteActions.delete(view);
+    }
   }
 
   async revealMetaPanel(focus, file) {
@@ -2842,11 +3106,11 @@ class VaultIndexPlugin extends obsidian.Plugin {
     return candidates[0] || null;
   }
 
-  // Contenu du fichier de métadonnées : { entries (fichiers), folders (dossiers) },
+  // Contenu du fichier de métadonnées : { entries (notes et fichiers), folders (dossiers), notesInJson, excluded },
   // vide s'il n'existe pas, null s'il est illisible.
   async readMetaData() {
     const file = this.metaFile();
-    if (!file) return { entries: {}, folders: {} };
+    if (!file) return splitMeta(this.app, {});
     try {
       const text = await this.app.vault.read(file);
       return splitMeta(this.app, text.trim() ? JSON.parse(text) : {});
@@ -2861,28 +3125,524 @@ class VaultIndexPlugin extends obsidian.Plugin {
     return data ? data.entries : null;
   }
 
-  // Modifie le fichier : change(data) reçoit data.fichiers et data.dossiers, et renvoie false si rien n'a changé.
-  async editFileMeta(change) {
-    const vault = this.app.vault;
-    const file = this.metaFile();
-    if (!file) {
-      const data = { description: META_DESCRIPTION, fichiers: {}, dossiers: {} };
-      if (change(data) === false) return;
-      const folder = vault.getAbstractFileByPath(folderOf(META_DEFAULT_PATH));
-      await vault.create(folder instanceof obsidian.TFolder ? META_DEFAULT_PATH : META_NAME, jsonText(data));
+  // Nombre de fiches connues : sert à refuser un fichier vidé par une synchronisation en cours.
+  metaCount() {
+    return Object.keys(this.meta.entries).length + Object.keys(this.meta.folders).length;
+  }
+
+  // Relit le JSON après un changement venu d'ailleurs. Illisible, absent ou soudain vide : on garde l'état connu.
+  async refreshMeta() {
+    const data = await this.readMetaData();
+    if (data === null) {
+      console.warn(LOG, `« ${META_NAME} » est illisible, dernières propriétés connues gardées.`);
       return;
     }
-    await vault.process(file, (text) => {
-      const data = text.trim() ? JSON.parse(text) : { description: META_DESCRIPTION };
-      if (!isPlainObject(data.fichiers)) data.fichiers = {};
-      if (!isPlainObject(data.dossiers)) data.dossiers = {};
-      if (change(data) === false) return text;
-      return jsonText(data);
+    if (this.metaCount() > 0 && Object.keys(data.entries).length + Object.keys(data.folders).length === 0) return;
+    this.setMeta(data, true);
+  }
+
+  // Remplace l'état en mémoire et prévient les autres modules des chemins dont les propriétés ont changé.
+  setMeta(next, fromDisk) {
+    const before = this.meta;
+    const initial = !!fromDisk && this.metaCount() === 0;
+    this.meta = next;
+    this.metaLoaded = true;
+    if (before.notesInJson !== next.notesInJson) {
+      this.app.workspace.getLeavesOfType("markdown").forEach((l) => this.syncNoteAction(l.view));
+    }
+    const changed = [];
+    for (const section of ["entries", "folders"]) {
+      const a = before[section];
+      const b = next[section];
+      for (const p of new Set(Object.keys(a).concat(Object.keys(b)))) if (!sameValue(a[p], b[p])) changed.push(p);
+    }
+    if (changed.length) this.emit(PROPS_EVENT, changed, { initial });
+  }
+
+  emit(name, ...args) {
+    const ws = this.app.workspace;
+    if (typeof ws.trigger === "function") ws.trigger(name, ...args);
+  }
+
+  // Modifie le fichier : change(data) reçoit data.fichiers et data.dossiers, et renvoie false si rien n'a changé.
+  // Les demandes faites en même temps sont réunies en une seule écriture. Le fichier est relu juste avant
+  // d'écrire, et les chemins sont triés : deux appareils écrivent ainsi le même texte pour le même contenu.
+  editFileMeta(change) {
+    return new Promise((resolve, reject) => {
+      this.metaQueue.push({ change, resolve, reject });
+      if (this.metaFlushing) return;
+      this.metaFlushing = true;
+      Promise.resolve().then(() => this.flushMeta());
     });
   }
 
-  // Propriété d'un fichier (dans « fichiers ») ou d'un dossier (dans « dossiers »). value undefined = supprimer.
+  async flushMeta() {
+    while (this.metaQueue.length) {
+      const jobs = this.metaQueue.splice(0);
+      const failed = new Map();
+      try {
+        if (!this.metaLoaded) await this.refreshMeta();
+        await this.writeMeta(jobs, failed);
+        for (const j of jobs) {
+          if (failed.has(j)) j.reject(failed.get(j));
+          else j.resolve();
+        }
+      } catch (err) {
+        for (const j of jobs) j.reject(err);
+      }
+    }
+    this.metaFlushing = false;
+  }
+
+  async writeMeta(jobs, failed) {
+    const vault = this.app.vault;
+    const file = this.metaFile();
+    const known = this.metaCount();
+    let written = null;
+    const run = (data) => {
+      failed.clear();
+      if (!isPlainObject(data.fichiers)) data.fichiers = {};
+      if (!isPlainObject(data.dossiers)) data.dossiers = {};
+      let touched = false;
+      for (const j of jobs) {
+        try {
+          if (j.change(data) !== false) touched = true;
+        } catch (err) {
+          failed.set(j, err);
+        }
+      }
+      if (!touched) return false;
+      data.fichiers = sortKeys(data.fichiers);
+      data.dossiers = sortKeys(data.dossiers);
+      written = data;
+      return true;
+    };
+    if (!file) {
+      if (known > 0) throw new Error(`« ${META_NAME} » est introuvable pour le moment. Réessayez après la synchronisation.`);
+      const data = { description: META_DESCRIPTION, fichiers: {}, dossiers: {} };
+      if (!run(data)) return;
+      const folder = vault.getAbstractFileByPath(folderOf(META_DEFAULT_PATH));
+      await vault.create(folder instanceof obsidian.TFolder ? META_DEFAULT_PATH : META_NAME, jsonText(data));
+    } else {
+      await vault.process(file, (text) => {
+        written = null;
+        if (!text.trim() && known > 0) throw new Error(`« ${META_NAME} » est vide pour le moment. Réessayez après la synchronisation.`);
+        const data = text.trim() ? JSON.parse(text) : { description: META_DESCRIPTION };
+        if (!isPlainObject(data)) throw new Error(`« ${META_NAME} » n'a pas la forme attendue.`);
+        return run(data) ? jsonText(data) : text;
+      });
+    }
+    if (written) this.setMeta(splitMeta(this.app, written));
+  }
+
+  // --- Propriétés des notes ---
+
+  // Vrai si les propriétés de cette note s'écrivent dans le JSON, faux si elles s'écrivent dans son en-tête.
+  notesInJson(path) {
+    return this.meta.notesInJson && !keepsHeader(path, this.meta.excluded);
+  }
+  // Propriétés de la note (ou du fichier) écrites dans le JSON.
+  jsonProps(path) {
+    const e = this.meta.entries[path];
+    return isPlainObject(e) ? e : {};
+  }
+  // Propriétés écrites dans l'en-tête de la note.
+  headerProps(file) {
+    const cache = isNotePath(file.path) ? this.app.metadataCache.getFileCache(file) : null;
+    return cleanFrontmatter(cache && cache.frontmatter);
+  }
+  // Les deux réunies : pendant la transition, une note peut encore avoir un en-tête.
+  propsOf(file) {
+    return JSON.parse(JSON.stringify(mergeProps(this.jsonProps(file.path), this.headerProps(file))));
+  }
+
+  // Modifie les propriétés d'une note là où elles sont écrites. change(props) modifie l'objet reçu.
+  async editNoteProps(file, change) {
+    if (!this.metaLoaded) await this.refreshMeta();
+    if (!this.notesInJson(file.path)) {
+      await this.app.fileManager.processFrontMatter(file, (fm) => {
+        change(fm);
+      });
+      return;
+    }
+    // En-tête ajouté depuis par un autre outil : il passe d'abord dans le JSON.
+    if (Object.keys(this.headerProps(file)).length) {
+      const r = await this.moveHeaders([file]);
+      if (r.erreurs.length) throw new Error(r.erreurs[0].raison);
+    }
+    await this.editFileMeta((data) => {
+      const entry = isPlainObject(data.fichiers[file.path]) ? data.fichiers[file.path] : {};
+      const before = JSON.stringify(entry);
+      change(entry);
+      if (JSON.stringify(entry) === before) return false;
+      data.fichiers[file.path] = entry;
+    });
+  }
+
+  // Appelé par le modèle « Ressource » (Templater) à la création d'une note. Les champs vides et la date du jour
+  // vont dans le JSON et le texte renvoyé est vide. Tant que les propriétés sont dans les notes, renvoie l'en-tête.
+  async nouvelleNote(path) {
+    if (!this.metaLoaded) await this.refreshMeta();
+    const props = emptyEntry(META_FIELDS);
+    props["créé"] = formatDate(new Date()).slice(0, 10);
+    if (!this.notesInJson(path)) {
+      const line = (k) => `${k}:${Array.isArray(props[k]) ? " []" : props[k] === null ? "" : ` "${props[k]}"`}\n`;
+      return `---\n${Object.keys(props).map(line).join("")}---\n`;
+    }
+    const reused = this.deletedNotes.has(path);
+    await this.editFileMeta((data) => {
+      // Les propriétés déjà données à la note sont gardées, sauf celles d'une note supprimée du même nom.
+      const before = !reused && isPlainObject(data.fichiers[path]) ? data.fichiers[path] : {};
+      const entry = Object.assign({}, before);
+      for (const k of Object.keys(props)) if (!Object.prototype.hasOwnProperty.call(entry, k)) entry[k] = props[k];
+      if (!reused && sameValue(entry, before)) return false;
+      data.fichiers[path] = entry;
+    });
+    this.deletedNotes.delete(path);
+    return "";
+  }
+
+  // Crée une note avec des propriétés, écrites au bon endroit. Templater y ajoute ensuite le modèle « Ressource ».
+  async createNote(path, props) {
+    if (!this.metaLoaded) await this.refreshMeta();
+    if (!this.notesInJson(path)) return this.app.vault.create(path, `---\n${obsidian.stringifyYaml(props)}---\n`);
+    await this.editFileMeta((data) => {
+      data.fichiers[path] = props;
+    });
+    this.deletedNotes.delete(path);
+    return this.app.vault.create(path, "");
+  }
+
+  // Accès aux propriétés pour les autres modules : app.plugins.plugins["index-coffre"].api
+  buildApi() {
+    const plugin = this;
+    return {
+      version: 1,
+      evenement: PROPS_EVENT,
+      // Vrai pendant le déplacement des propriétés : les autres modules ne doivent rien écrire.
+      get occupe() {
+        return plugin.busy;
+      },
+      dansJson: (path) => plugin.notesInJson(path),
+      dansLeJson: (path) => plugin.jsonProps(path),
+      connue: (path) => Object.prototype.hasOwnProperty.call(plugin.meta.entries, path),
+      lire: (file) => plugin.propsOf(file),
+      modifier: (file, change) => plugin.editNoteProps(file, change),
+      creer: (path, props) => plugin.createNote(path, props),
+      // Note dupliquée : la copie reçoit les mêmes propriétés.
+      copier: (from, to) =>
+        plugin.editFileMeta((data) => {
+          if (!isPlainObject(data.fichiers[from])) return false;
+          data.fichiers[to] = JSON.parse(JSON.stringify(data.fichiers[from]));
+        }),
+      // Notes fusionnées : les liens des propriétés vers « from » mènent à « to ».
+      rediriger: (list) => plugin.renameMeta(list.map((r) => ({ oldPath: r.from, newPath: r.to, folder: false, linksOnly: true })))
+    };
+  }
+
+  // --- Déplacer les propriétés des notes dans le JSON, et retour ---
+
+  // Date d'origine gardée : la note n'apparaît pas comme modifiée aujourd'hui.
+  sameDates(file) {
+    return file.stat ? { ctime: file.stat.ctime, mtime: file.stat.mtime } : undefined;
+  }
+
+  headersFile() {
+    return this.app.vault.getFiles().filter((f) => f.name === HEADERS_NAME).sort((a, b) => a.path.split("/").length - b.path.split("/").length || comparePaths(a.path, b.path))[0] || null;
+  }
+  async readHeaders() {
+    const file = this.headersFile();
+    if (!file) return {};
+    const data = JSON.parse(await this.app.vault.read(file));
+    return isPlainObject(data.entetes) ? data.entetes : {};
+  }
+  async editHeaders(change) {
+    const file = this.headersFile();
+    const run = (data) => {
+      if (!isPlainObject(data.entetes)) data.entetes = {};
+      if (change(data.entetes) === false) return null;
+      data.entetes = sortKeys(data.entetes);
+      return jsonText(data);
+    };
+    if (file) {
+      await this.app.vault.process(file, (text) => run(JSON.parse(text)) || text);
+      return;
+    }
+    const text = run({ description: "En-têtes d'origine des notes, au caractère près, gardés par le module « Index du coffre » avant de déplacer les propriétés dans « Métadonnées des fichiers.json ». Ils servent à la commande « Remettre les propriétés dans les notes ». Ce ne sont pas les propriétés à jour." });
+    const meta = this.metaFile();
+    const folder = meta ? folderOf(meta.path) : this.app.vault.getAbstractFileByPath(folderOf(META_DEFAULT_PATH)) ? folderOf(META_DEFAULT_PATH) : "";
+    if (text) await this.app.vault.create(folder ? `${folder}/${HEADERS_NAME}` : HEADERS_NAME, text);
+  }
+
+  // Déplace l'en-tête de ces notes dans le JSON. Rien n'est retiré d'une note avant d'avoir relu sa copie.
+  // options.activer : les propriétés de toutes les notes s'écrivent désormais dans le JSON.
+  async moveHeaders(files, options) {
+    const vault = this.app.vault;
+    const report = { lues: 0, deplacees: [], proprietes: 0, remplies: 0, sansEnTete: 0, vides: [], exclues: [], erreurs: [] };
+    const fail = (path, err) => report.erreurs.push({ chemin: path, raison: err && err.message ? String(err.message).split("\n")[0] : String(err) });
+    const work = [];
+    for (const file of files) {
+      if (file.path === INDEX_PATH) continue;
+      report.lues++;
+      try {
+        const text = await vault.read(file);
+        const head = splitHeader(text);
+        if (!head) {
+          report.sansEnTete++;
+          continue;
+        }
+        if (keepsHeader(file.path, this.meta.excluded)) {
+          report.exclues.push(file.path);
+          continue;
+        }
+        const props = parseHeader(head.yaml);
+        if (!Object.keys(props).length) {
+          report.vides.push(file.path);
+          continue;
+        }
+        if (splitHeader(head.body)) throw new Error("le texte de la note commence lui aussi par un en-tête");
+        work.push({ file, path: file.path, raw: head.raw, body: head.body, props });
+      } catch (err) {
+        fail(file.path, err);
+      }
+    }
+
+    // 1. En-têtes d'origine mis à l'abri, puis relus.
+    if (work.length) {
+      await this.editHeaders((all) => {
+        for (const w of work) all[w.path] = w.body === "" ? { entete: w.raw, corps_vide: true } : { entete: w.raw };
+      });
+      const saved = await this.readHeaders();
+      if (work.some((w) => !saved[w.path] || saved[w.path].entete !== w.raw)) throw new Error("la copie des en-têtes d'origine est incomplète, aucune note n'a été modifiée");
+    }
+
+    // 2. Propriétés copiées dans le JSON, puis relues.
+    const expected = new Map();
+    if (work.length || (options && options.activer)) {
+      await this.editFileMeta((data) => {
+        for (const w of work) {
+          const merged = mergeProps(isPlainObject(data.fichiers[w.path]) ? data.fichiers[w.path] : {}, w.props);
+          data.fichiers[w.path] = merged;
+          expected.set(w.path, JSON.parse(JSON.stringify(merged)));
+        }
+        if (options && options.activer) {
+          // Réglages en tête du fichier, avant les longues listes de fiches.
+          const { fichiers, dossiers } = data;
+          delete data.fichiers;
+          delete data.dossiers;
+          data.description = META_DESCRIPTION;
+          data[NOTES_KEY] = NOTES_JSON;
+          if (!Array.isArray(data[EXCLUDED_KEY])) data[EXCLUDED_KEY] = DEFAULT_EXCLUDED.slice();
+          Object.assign(data, { fichiers, dossiers });
+        }
+      });
+    }
+    const check = await this.readMetaData();
+    if (!check) throw new Error(`« ${META_NAME} » est illisible, aucune note n'a été modifiée`);
+
+    // 3. En-tête retiré, note par note.
+    for (const w of work) {
+      try {
+        if (!sameValue(check.entries[w.path], expected.get(w.path))) throw new Error("la copie dans le JSON est incomplète");
+        let after = null;
+        await vault.process(
+          w.file,
+          (text) => {
+            if (!text.startsWith(w.raw)) throw new Error("la note a changé pendant l'opération");
+            // Un fichier vide serait pris par Templater pour une nouvelle note : on y laisse un retour à la ligne.
+            after = text.slice(w.raw.length) || "\n";
+            return after;
+          },
+          this.sameDates(w.file)
+        );
+        if ((await vault.read(w.file)) !== after) throw new Error("la note relue ne correspond pas");
+        report.deplacees.push(w.path);
+        report.proprietes += Object.keys(w.props).length;
+        report.remplies += filledProps(w.props).length;
+      } catch (err) {
+        fail(w.path, err);
+      }
+    }
+    return report;
+  }
+
+  // Remet les propriétés du JSON en tête des notes. Une note dont les propriétés n'ont pas changé depuis
+  // retrouve son en-tête d'origine, au caractère près.
+  async restoreHeaders() {
+    const vault = this.app.vault;
+    const report = { remises: [], identiques: 0, reecrites: [], absentes: [], erreurs: [] };
+    const data = await this.readMetaData();
+    if (!data) throw new Error(`« ${META_NAME} » est illisible, aucune note n'a été modifiée`);
+    const saved = await this.readHeaders();
+    const files = [];
+    for (const path of Object.keys(data.entries).filter(isNotePath)) {
+      const file = vault.getAbstractFileByPath(path);
+      if (!(file instanceof obsidian.TFile)) {
+        report.absentes.push(path);
+        continue;
+      }
+      try {
+        const text = await vault.read(file);
+        const head = splitHeader(text);
+        const props = mergeProps(data.entries[path], head ? parseHeader(head.yaml) : {});
+        const kept = isPlainObject(saved[path]) && typeof saved[path].entete === "string" ? saved[path] : null;
+        const origin = kept ? splitHeader(kept.entete) : null;
+        const same = !!origin && sameValue(parseHeader(origin.yaml), props);
+        let body = head ? head.body : text;
+        if (body === "\n" && (!kept || kept.corps_vide)) body = "";
+        let header = same ? kept.entete : Object.keys(props).length ? `---\n${obsidian.stringifyYaml(props)}---\n` : "";
+        if (header && body && !header.endsWith("\n")) header += "\n";
+        await vault.process(
+          file,
+          (now) => {
+            if (now !== text) throw new Error("la note a changé pendant l'opération");
+            return header + body;
+          },
+          this.sameDates(file)
+        );
+        const back = splitHeader(await vault.read(file));
+        if (!sameValue(back ? parseHeader(back.yaml) : {}, props)) throw new Error("les propriétés relues ne correspondent pas");
+        report.remises.push(path);
+        if (same) report.identiques++;
+        else report.reecrites.push(path);
+        if (Object.keys(props).length) files.push(file);
+      } catch (err) {
+        report.erreurs.push({ chemin: path, raison: err && err.message ? String(err.message).split("\n")[0] : String(err) });
+      }
+    }
+    // Les fiches ne sont retirées du JSON qu'une fois les en-têtes relus par Obsidian : à aucun moment
+    // une note ne paraît sans propriétés aux autres modules.
+    await this.waitForHeaders(files);
+    const done = new Set(report.remises);
+    await this.editFileMeta((d) => {
+      for (const p of done) delete d.fichiers[p];
+      delete d[NOTES_KEY];
+    });
+    return report;
+  }
+
+  async waitForHeaders(files) {
+    for (let i = 0; i < 300; i++) {
+      if (files.every((f) => Object.keys(this.headerProps(f)).length > 0)) return;
+      await new Promise((r) => window.setTimeout(r, 100));
+    }
+    throw new Error("Obsidian n'a pas fini de relire les en-têtes. Les propriétés sont dans les notes et encore dans le JSON : relancez la commande.");
+  }
+
+  // Modules qui doivent savoir lire le JSON avant le déplacement. Une version plus ancienne prendrait
+  // le retrait d'un en-tête pour un retrait de liens.
+  outdatedModules() {
+    const need = { "liaisons-reciproques": "0.2.0", "proprietes-domaines": "0.2.0", "selection-multiple": "0.4.0", "graphe-coffre": "0.16.0" };
+    const plugins = (this.app.plugins && this.app.plugins.plugins) || {};
+    const older = (a, b) => {
+      const x = String(a).split(".").map(Number);
+      const y = b.split(".").map(Number);
+      for (let i = 0; i < 3; i++) if ((x[i] || 0) !== y[i]) return (x[i] || 0) < y[i];
+      return false;
+    };
+    return Object.keys(need).filter((id) => plugins[id] && plugins[id].manifest && older(plugins[id].manifest.version, need[id])).map((id) => `${plugins[id].manifest.name} (${need[id]} attendue)`);
+  }
+
+  confirmMove(toJson) {
+    const old = toJson ? this.outdatedModules() : [];
+    if (old.length) {
+      new obsidian.Notice(`Mettez d'abord à jour ces modules : ${old.join(", ")}.`, 10000);
+      return;
+    }
+    const modal = new obsidian.Modal(this.app);
+    modal.titleEl.setText(toJson ? "Déplacer les propriétés des notes dans le JSON ?" : "Remettre les propriétés dans les notes ?");
+    modal.contentEl.createEl("p", {
+      text: toJson
+        ? "Les propriétés écrites en tête des notes passent dans « Métadonnées des fichiers.json ». Le texte des notes ne change pas. La commande « Remettre les propriétés dans les notes » permet de revenir en arrière."
+        : "Les propriétés gardées dans « Métadonnées des fichiers.json » reviennent en tête des notes. Le texte des notes ne change pas."
+    });
+    const bar = modal.contentEl.createDiv({ cls: "modal-button-container" });
+    const ok = bar.createEl("button", { cls: "mod-cta", text: toJson ? "Déplacer" : "Remettre" });
+    const no = bar.createEl("button", { text: "Annuler" });
+    no.addEventListener("click", () => modal.close());
+    ok.addEventListener("click", () => {
+      modal.close();
+      this.runMove(toJson);
+    });
+    modal.open();
+  }
+
+  // Exécute le déplacement (ou le retour), puis écrit un rapport chiffré dans la boîte de réception.
+  async runMove(toJson) {
+    if (this.busy) return null;
+    const notice = new obsidian.Notice(toJson ? "Déplacement des propriétés dans le JSON…" : "Retour des propriétés dans les notes…", 0);
+    this.busy = true;
+    try {
+      const report = toJson ? await this.moveHeaders(this.app.vault.getMarkdownFiles(), { activer: true }) : await this.restoreHeaders();
+      this.busy = false;
+      this.emit("index-coffre:fin-deplacement");
+      const path = await this.writeReport(toJson, report);
+      const n = (toJson ? report.deplacees : report.remises).length;
+      new obsidian.Notice(`${n} notes traitées, ${report.erreurs.length} en erreur. Rapport : ${path}`, 10000);
+      this.schedule();
+      return Object.assign(report, { rapport: path });
+    } catch (err) {
+      console.error(LOG, err);
+      new obsidian.Notice(`Opération arrêtée : ${err && err.message ? err.message : err}`, 0);
+      return null;
+    } finally {
+      this.busy = false;
+      if (notice.hide) notice.hide();
+    }
+  }
+
+  async writeReport(toJson, r) {
+    const now = new Date();
+    const lines = [];
+    const table = (rows) => lines.push("| Élément | Nombre |", "|---|---|", ...rows.map(([a, b]) => `| ${a} | ${b} |`), "");
+    const list = (title, items) => {
+      if (items.length) lines.push(`## ${title}`, "", ...items.map((x) => (typeof x === "string" ? `- ${x}` : `- ${x.chemin} : ${x.raison}`)), "");
+    };
+    if (toJson) {
+      lines.push(`Les propriétés des notes ont été déplacées dans « ${META_NAME} » le ${formatDate(now)}.`, "");
+      table([
+        ["Notes lues", r.lues],
+        ["Notes déplacées", r.deplacees.length],
+        ["Propriétés copiées", r.proprietes],
+        ["Dont propriétés remplies", r.remplies],
+        ["Notes sans en-tête", r.sansEnTete],
+        ["En-têtes vides laissés tels quels", r.vides.length],
+        ["Notes exclues, qui gardent leur en-tête", r.exclues.length],
+        ["Erreurs, notes laissées telles quelles", r.erreurs.length]
+      ]);
+      list("Erreurs", r.erreurs);
+      list("Notes exclues", r.exclues);
+      list("En-têtes vides", r.vides);
+    } else {
+      lines.push(`Les propriétés ont été remises en tête des notes le ${formatDate(now)}.`, "");
+      table([
+        ["Notes remises", r.remises.length],
+        ["Dont en-tête d'origine au caractère près", r.identiques],
+        ["Dont en-tête réécrit, propriétés modifiées depuis", r.reecrites.length],
+        ["Fiches sans note, gardées dans le JSON", r.absentes.length],
+        ["Erreurs", r.erreurs.length]
+      ]);
+      list("Erreurs", r.erreurs);
+      list("En-têtes réécrits", r.reecrites);
+      list("Fiches sans note", r.absentes);
+    }
+    const vault = this.app.vault;
+    const base = `Rapport - Propriétés ${toJson ? "dans le JSON" : "remises dans les notes"} ${formatDate(now).replace(":", "h")}`;
+    const folder = vault.getAbstractFileByPath(REPORT_FOLDER) instanceof obsidian.TFolder ? `${REPORT_FOLDER}/` : "";
+    let path = `${folder}${base}.md`;
+    for (let i = 2; vault.getAbstractFileByPath(path); i++) path = `${folder}${base} (${i}).md`;
+    await vault.create(path, `${lines.join("\n").trimEnd()}\n`);
+    return path;
+  }
+
+  // Propriété d'une note, d'un fichier (dans « fichiers ») ou d'un dossier (dans « dossiers »). value undefined = supprimer.
   setMetaProp(target, prop, value) {
+    if (isNote(target)) {
+      return this.editNoteProps(target, (props) => {
+        if (value === undefined) delete props[prop];
+        else props[prop] = value;
+      });
+    }
     const isDir = target instanceof obsidian.TFolder;
     const path = target.path;
     return this.editFileMeta((data) => {
@@ -2898,47 +3658,64 @@ class VaultIndexPlugin extends obsidian.Plugin {
     });
   }
 
-  // value undefined = supprimer la propriété.
-  setFileProp(path, prop, value) {
-    return this.editFileMeta((data) => {
-      const entry = isPlainObject(data.fichiers[path]) ? data.fichiers[path] : emptyEntry();
-      if (value === undefined) delete entry[prop];
-      else entry[prop] = value;
-      data.fichiers[path] = entry;
-    });
+  // Fichier ou dossier renommé ou déplacé : ses propriétés suivent (avec celles de tout le contenu d'un dossier),
+  // et les liens des autres propriétés vers lui sont corrigés.
+  moveFileMeta(oldPath, newPath) {
+    return this.renameMeta([{ oldPath, newPath, folder: false }]);
+  }
+  moveFolderMeta(oldPath, newPath) {
+    return this.renameMeta([{ oldPath, newPath, folder: true }]);
   }
 
-  async moveFileMeta(oldPath, newPath) {
-    const data = await this.readMetaData();
-    if (!data || !Object.prototype.hasOwnProperty.call(data.entries, oldPath)) return;
-    await this.editFileMeta((d) => {
-      if (!Object.prototype.hasOwnProperty.call(d.fichiers, oldPath)) return false;
-      d.fichiers[newPath] = d.fichiers[oldPath];
-      delete d.fichiers[oldPath];
-    });
+  // Renommer un dossier envoie un événement par fichier : ils sont réunis en une seule écriture.
+  queueRename(oldPath, newPath, folder) {
+    this.renames.push({ oldPath, newPath, folder });
+    if (this.renameTimer) window.clearTimeout(this.renameTimer);
+    this.renameTimer = window.setTimeout(() => {
+      this.renameTimer = null;
+      this.renameMeta(this.renames.splice(0)).catch((err) => console.error(LOG, err));
+    }, 150);
   }
 
-  // Dossier renommé ou déplacé : sa note d'état, ses sous-dossiers et les fichiers décrits qu'il contient suivent.
-  async moveFolderMeta(oldPath, newPath) {
-    const prefix = `${oldPath}/`;
-    const moved = (p) => (p === oldPath ? newPath : p.startsWith(prefix) ? newPath + p.slice(oldPath.length) : null);
-    const data = await this.readMetaData();
-    if (!data) return;
-    const all = Object.keys(data.entries).concat(Object.keys(data.folders));
-    if (!all.some((p) => moved(p) !== null)) return;
+  async renameMeta(list) {
+    const mc = this.app.metadataCache;
+    const moveKeys = (section, r) => {
+      let moved = false;
+      for (const p of Object.keys(section)) {
+        const np = p === r.oldPath ? r.newPath : r.folder && p.startsWith(`${r.oldPath}/`) ? r.newPath + p.slice(r.oldPath.length) : null;
+        if (np === null || np === p) continue;
+        section[np] = section[p];
+        delete section[p];
+        moved = true;
+      }
+      return moved;
+    };
     await this.editFileMeta((d) => {
       let changed = false;
-      for (const section of [d.fichiers, d.dossiers]) {
-        for (const p of Object.keys(section)) {
-          const np = moved(p);
-          if (np === null || np === p) continue;
-          section[np] = section[p];
-          delete section[p];
-          changed = true;
+      for (const r of list) {
+        for (const section of [d.fichiers, d.dossiers]) {
+          if (!r.linksOnly && moveKeys(section, r)) changed = true;
+          for (const p of Object.keys(section)) {
+            const next = renameInValue(section[p], r.oldPath, r.newPath, r.folder, (lp) => {
+              const dest = mc.getFirstLinkpathDest(lp, p);
+              return !dest || (r.linksOnly && dest.path === r.oldPath);
+            });
+            if (sameValue(next, section[p])) continue;
+            section[p] = next;
+            changed = true;
+          }
         }
       }
       if (!changed) return false;
     });
+    const moves = list.filter((r) => !r.linksOnly);
+    if (moves.length && this.headersFile()) {
+      await this.editHeaders((all) => {
+        let changed = false;
+        for (const r of moves) if (moveKeys(all, r)) changed = true;
+        if (!changed) return false;
+      });
+    }
   }
 
   // Notes, fichiers et dossiers décrits qui pointent vers ce fichier.
@@ -2985,7 +3762,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
     let page = this.domainPages(dossier).find((p) => nameKey(p.basename) === nameKey(name));
     if (!page) {
       if (name.startsWith(".") || /[\\/:#^\[\]|?*"<>]/.test(name)) throw new Error("caractère interdit dans un nom de page");
-      page = await this.app.vault.create(`${folder.path}/${name}.md`, `---\ntype: ${dossier.toLowerCase()}\n---\n`);
+      page = await this.createNote(`${folder.path}/${name}.md`, { type: dossier.toLowerCase() });
       new obsidian.Notice(`Page créée : ${dossier} / ${name}`);
     }
     return `[[${page.path.replace(/\.md$/, "")}|${page.basename}]]`;
@@ -2994,6 +3771,13 @@ class VaultIndexPlugin extends obsidian.Plugin {
   onunload() {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
+    if (this.renameTimer) {
+      window.clearTimeout(this.renameTimer);
+      this.renameTimer = null;
+      this.renameMeta(this.renames.splice(0)).catch((err) => console.error(LOG, err));
+    }
+    for (const el of this.noteActions.values()) el.remove();
+    this.noteActions.clear();
   }
 
   onFileEvent(path, oldPath) {
@@ -3025,6 +3809,10 @@ class VaultIndexPlugin extends obsidian.Plugin {
     const manual = !!(options && options.manual);
     if (this.running) {
       this.rerun = true;
+      return false;
+    }
+    if (this.busy) {
+      this.schedule();
       return false;
     }
     if (!this.isVaultReady()) {
@@ -3075,4 +3863,4 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
 module.exports = VaultIndexPlugin;
 module.exports.default = VaultIndexPlugin;
-module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase };
+module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase, mergeProps, splitHeader, renameInValue, META_DEFAULT_PATH, HEADERS_NAME };

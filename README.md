@@ -4,7 +4,7 @@ Module Obsidian qui tient à jour un fichier `Index du coffre.md` à la racine d
 
 ## Contenu de l'index
 
-- Pour chaque note : chemin, titre, propriétés du frontmatter, tags (frontmatter et texte), liens sortants, liens vers des notes absentes, rétroliens.
+- Pour chaque note : chemin, titre, propriétés (en-tête de la note ou `Métadonnées des fichiers.json`), tags (propriétés et texte), liens sortants, liens vers des notes absentes, rétroliens.
 - Pour chaque Base (`.base`) : nom, filtres de la Base, puis pour chaque vue ses filtres et la liste des fichiers qui correspondent.
 
 Les valeurs sont écrites en code (entre accents graves). Obsidian n'y voit ni liens ni tags, donc l'index ne modifie pas le graphe ni les rétroliens. L'index lui-même n'est jamais indexé.
@@ -22,19 +22,47 @@ Les PDF, images, canvas, Bases et autres fichiers non Markdown n'ont pas de fron
 
 Les propriétés d'un dossier forment sa « note d'état » : elles s'affichent comme celles d'une page, mais aucun fichier n'est créé dans le dossier. Exemple : `"1 Projets/Projet A": { "état": "Archivé" }`. Elles valent pour le dossier et tout son contenu.
 
-Ces propriétés sont ajoutées à l'index pour chaque fichier décrit, et dans la liste `dossiers` pour chaque dossier décrit. Les liens `[[...]]` qu'elles contiennent comptent comme liens sortants du fichier, et donc comme rétroliens des notes visées. Dans le tableau, ces propriétés sont en lecture seule : elles se modifient avec le panneau « Propriétés du fichier » (voir plus bas) ou directement dans le fichier JSON.
+Ces propriétés sont ajoutées à l'index pour chaque fichier décrit, et dans la liste `dossiers` pour chaque dossier décrit. Les liens `[[...]]` qu'elles contiennent comptent comme liens sortants du fichier, et donc comme rétroliens des notes visées. Dans le tableau, ces propriétés sont en lecture seule : elles se modifient avec le panneau « Propriétés et rétroliens » (voir plus bas) ou directement dans le fichier JSON.
 
-## Panneau « Propriétés du fichier »
+## Propriétés des notes dans le JSON
 
-Tous les fichiers qui ne sont pas des notes (PDF, images, canvas, Bases…) ont leur propre panneau de propriétés, avec les mêmes champs que les notes : Résumé, Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes. Les choix faits dans le panneau sont écrits dans `Métadonnées des fichiers.json`.
+Par défaut, les propriétés des notes restent dans leur en-tête. Deux commandes changent cela pour tout le coffre :
 
-Les dossiers utilisent le même panneau, avec les champs État (avec les valeurs déjà utilisées en suggestion) et Résumé. Pour l'ouvrir, choisir « Propriétés et liaisons » dans le menu du dossier, la commande « Afficher les propriétés du dossier de la note ouverte », ou le bouton du panneau vide. Un dossier renommé ou déplacé garde sa note d'état, ainsi que les propriétés des fichiers qu'il contient.
+- « Déplacer les propriétés des notes dans le JSON » copie chaque en-tête dans la partie `fichiers` de `Métadonnées des fichiers.json`, puis le retire de la note. La date de modification des notes est conservée.
+- « Remettre les propriétés dans les notes » fait l'inverse. Une note dont les propriétés n'ont pas changé retrouve son en-tête d'origine au caractère près, grâce au fichier `En-têtes d'origine des notes.json` placé à côté du JSON.
+
+Chaque commande demande une confirmation, puis écrit un rapport chiffré dans « 00 Boîte de réception ».
+
+```json
+{
+  "proprietes_des_notes": "json",
+  "notes_exclues": ["3 Ressources/Modèles"],
+  "fichiers": { "<chemin de la note>.md": { "<propriété>": <valeur> } }
+}
+```
+
+- `proprietes_des_notes` est écrit par la commande. Il vaut pour tous les appareils, puisqu'il est dans le coffre.
+- `notes_exclues` liste les dossiers et les notes qui gardent leur en-tête, par exemple les modèles.
+- Une note qui reçoit un en-tête d'un autre outil est lue normalement : les deux sources sont réunies. L'en-tête est absorbé dans le JSON à la première modification depuis le panneau, ou en relançant la commande.
+- Une note dont l'en-tête n'est pas du YAML valide n'est pas modifiée. Elle est citée dans le rapport.
+- Si le JSON est vide, illisible ou absent alors que des propriétés sont connues, rien n'est écrit et les dernières valeurs connues restent affichées.
+- La commande refuse de démarrer si un module qui lit les propriétés est trop ancien (Liaisons réciproques avant 0.2.0, Propriétés de domaine avant 0.2.0, Sélection multiple avant 0.4.0, Graphe du coffre avant 0.16.0).
+
+Les autres modules lisent et écrivent par `app.plugins.plugins["index-coffre"].api` (`dansJson`, `dansLeJson`, `lire`, `modifier`, `creer`, `copier`, `rediriger`) et suivent l'événement `index-coffre:proprietes`.
+
+Le dossier `modeles` contient les modèles Templater adaptés. `Ressource.md` fonctionne dans les deux cas.
+
+## Panneau « Propriétés et rétroliens »
+
+Les notes et tous les autres fichiers (PDF, images, canvas, Bases…) partagent un même panneau de propriétés, avec ces champs : Résumé, Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes. Les choix faits dans le panneau sont écrits dans `Métadonnées des fichiers.json`. Pour une note, ils sont écrits dans son en-tête tant que la commande de déplacement n'a pas été lancée.
+
+Les dossiers utilisent le même panneau, avec les champs État (avec les valeurs déjà utilisées en suggestion) et Résumé. Pour l'ouvrir, choisir « Propriétés et rétroliens » dans le menu du dossier, la commande « Afficher les propriétés du dossier de la note ouverte », ou le bouton du panneau vide. Un dossier renommé ou déplacé garde sa note d'état, ainsi que les propriétés des fichiers qu'il contient.
 
 - Pour les champs Format, Sujet, Méthode, Aréa, Casquette et Personnes, le panneau propose les pages qui existent déjà dans le dossier correspondant de `2 Domaines` (par exemple `2 Domaines/Personne`). Un nom qui n'existe pas encore crée la nouvelle page à cet endroit.
 - Le panneau montre aussi les liens sortants du fichier et ses rétroliens (les notes qui pointent vers lui).
 - Un fichier renommé ou déplacé garde ses propriétés.
 
-Pour l'ouvrir, utiliser la commande « Index du coffre : Afficher les propriétés et liaisons du fichier », ou « Propriétés et liaisons » dans le menu du fichier (clic droit sur ordinateur, « ⋯ » puis « Propriétés et liaisons » sur iPhone). Sur ordinateur, le panneau s'ouvre aussi tout seul à l'ouverture d'un fichier qui n'est pas une note. La commande « Ouvrir automatiquement le panneau des propriétés… » active ou désactive ce comportement, appareil par appareil.
+Pour l'ouvrir, utiliser la commande « Index du coffre : Afficher les propriétés et rétroliens », ou « Propriétés et rétroliens » dans le menu du fichier (clic droit sur ordinateur, « ⋯ » puis « Propriétés et rétroliens » sur iPhone). Sur ordinateur, le panneau s'ouvre aussi tout seul à l'ouverture d'un fichier qui n'est pas une note. La commande « Ouvrir automatiquement le panneau des propriétés… » active ou désactive ce comportement, appareil par appareil.
 
 ## Propriétés des pages en colonnes
 

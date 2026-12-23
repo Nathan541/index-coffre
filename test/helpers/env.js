@@ -111,7 +111,14 @@ function parseYaml(text) {
   return JSON.parse(JSON.stringify(yamlRegistry.get(text)));
 }
 
-const obsidian = { Plugin, Notice, MarkdownRenderChild, ItemView, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, __notices: notices };
+// Écriture YAML des tests : du JSON sur une ligne, relu par parseYaml.
+function stringifyYaml(value) {
+  const text = `${JSON.stringify(value)}`;
+  yamlRegistry.set(text, value);
+  return `${text}\n`;
+}
+
+const obsidian = { Plugin, Notice, MarkdownRenderChild, ItemView, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, stringifyYaml, __notices: notices };
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
@@ -121,6 +128,18 @@ Module._load = function (request, parent, isMain) {
 globalThis.window = globalThis;
 
 const IndexPlugin = require(path.resolve(__dirname, "..", "..", "plugin", "main.js"));
+
+// Liens des propriétés d'un en-tête, comme dans le cache d'Obsidian.
+function headerLinks(fm) {
+  const out = [];
+  for (const [key, v] of Object.entries(fm || {})) {
+    for (const s of Array.isArray(v) ? v : [v]) {
+      const m = typeof s === "string" && /^\[\[([^\]|]+)(\|[^\]]*)?\]\]$/.exec(s);
+      if (m) out.push({ key, link: m[1] });
+    }
+  }
+  return out;
+}
 
 // Faux coffre : notes déclarées avec leur frontmatter, tags du texte et liens.
 // Le cache des liens est recalculé comme le fait Obsidian (résolution par nom de fichier).
@@ -168,7 +187,15 @@ class FakeVault extends Events {
     const before = this.contents.get(file.path) || "";
     const after = fn(before);
     if (after !== before) await this.modify(file, after);
+    // Comme Obsidian : l'en-tête relu met à jour les propriétés connues de la note.
+    if (after !== before && file.extension === "md") this.reparse(file, after);
     return after;
+  }
+  reparse(file, text) {
+    const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
+    const fm = m && yamlRegistry.has(m[1]) ? yamlRegistry.get(m[1]) : undefined;
+    this.meta.set(file.path, Object.assign({}, this.meta.get(file.path), { frontmatter: fm, frontmatterLinks: headerLinks(fm) }));
+    if (this.onReparse) this.onReparse();
   }
 }
 
@@ -246,13 +273,7 @@ function createApp() {
     vault.files.set(p, f);
     vault.contents.set(p, o.text || "");
     const fm = o.fm || null;
-    const frontmatterLinks = [];
-    for (const [key, v] of Object.entries(fm || {})) {
-      for (const s of Array.isArray(v) ? v : [v]) {
-        const m = typeof s === "string" && /^\[\[([^\]|]+)(\|[^\]]*)?\]\]$/.exec(s);
-        if (m) frontmatterLinks.push({ key, link: m[1] });
-      }
-    }
+    const frontmatterLinks = headerLinks(fm);
     vault.meta.set(p, {
       frontmatter: fm || undefined,
       tags: (o.tags || []).map((tag) => ({ tag })),
@@ -277,6 +298,13 @@ function createApp() {
       if (!vault.folders.has(sub)) vault.folders.set(sub, new TFolder(sub));
     }
     return vault.folders.get(p);
+  };
+  vault.onReparse = () => app.reindex();
+  // Note avec un vrai en-tête dans son texte : headerNote("A.md", { statut: "x" }, "Texte")
+  app.headerNote = (p, fm, body) => {
+    const yaml = JSON.stringify(fm);
+    yamlRegistry.set(yaml, fm);
+    return app.addNote(p, { fm, text: `---\n${yaml}\n---\n${body}` });
   };
   app.addBase = (p, yamlText, config) => {
     yamlRegistry.set(yamlText, config);
