@@ -2901,6 +2901,180 @@ class FileMetaView extends obsidian.ItemView {
 }
 
 // ---------------------------------------------------------------------------
+// Panneau « Rechercher par propriété » (lit « Index du coffre.json », n'écrit rien)
+// ---------------------------------------------------------------------------
+
+const SEARCH_VIEW = "index-coffre-recherche";
+
+// Comparaison sans majuscules ni accents.
+function searchKey(s) {
+  return String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+// Valeurs d'une propriété telles qu'on les lit : « [[2 Domaines/Format/Livre|Livre]] » → « Livre ».
+function searchValues(v) {
+  return (Array.isArray(v) ? v : [v]).map((x) => propCell(x).trim()).filter(Boolean);
+}
+// Pages de l'index (notes, et fichiers ou Bases décrits), que les propriétés viennent de l'en-tête ou du JSON.
+function searchEntries(index) {
+  const out = [];
+  for (const n of [].concat(index.notes || [], index.autres_fichiers || [], index.bases || [])) {
+    const props = new Map();
+    for (const [name, v] of Object.entries(n.proprietes || {})) {
+      const values = searchValues(v);
+      if (values.length) props.set(nameKey(name), values);
+    }
+    if (props.size) out.push({ chemin: n.chemin, nom: labelOf(n.chemin), dossier: n.dossier || "", props });
+  }
+  return out;
+}
+// Propriétés remplies au moins une fois : celles du panneau d'abord, puis les autres par ordre alphabétique.
+function searchProps(entries) {
+  const counts = new Map();
+  for (const e of entries) for (const k of e.props.keys()) counts.set(k, (counts.get(k) || 0) + 1);
+  const known = META_FIELDS.filter((f) => f.kind === "domaine").map((f) => f.prop);
+  const rank = (k) => (known.includes(k) ? known.indexOf(k) : known.length);
+  return [...counts]
+    .map(([prop, count]) => ({ prop, count, label: (META_FIELDS.find((f) => f.prop === prop) || {}).label || prop.charAt(0).toUpperCase() + prop.slice(1) }))
+    .sort((a, b) => rank(a.prop) - rank(b.prop) || a.label.localeCompare(b.label, "fr"));
+}
+// Valeurs d'une propriété, les plus utilisées d'abord.
+function searchValueList(entries, prop) {
+  const out = new Map();
+  for (const e of entries) {
+    const seen = new Set();
+    for (const v of e.props.get(prop) || []) {
+      const k = searchKey(v);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (!out.has(k)) out.set(k, { label: v, count: 0 });
+      out.get(k).count++;
+    }
+  }
+  return [...out.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "fr"));
+}
+// Pages qui correspondent : valeur exacte si elle existe, sinon valeurs qui contiennent le texte.
+function searchMatches(entries, prop, text) {
+  const wanted = searchKey(text);
+  if (!wanted) return [];
+  const find = (test) =>
+    entries
+      .map((e) => ({ entry: e, values: (e.props.get(prop) || []).filter((v) => test(searchKey(v))) }))
+      .filter((m) => m.values.length)
+      .sort((a, b) => a.entry.nom.localeCompare(b.entry.nom, "fr") || comparePaths(a.entry.chemin, b.entry.chemin));
+  const exact = find((v) => v === wanted);
+  return exact.length ? exact : find((v) => v.includes(wanted));
+}
+
+class PropSearchView extends obsidian.ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.entries = [];
+    this.prop = "";
+    this.text = "";
+  }
+  getViewType() {
+    return SEARCH_VIEW;
+  }
+  getDisplayText() {
+    return "Rechercher par propriété";
+  }
+  getIcon() {
+    return "list-filter";
+  }
+  async onOpen() {
+    const el = this.contentEl;
+    el.empty();
+    el.addClass("index-coffre-recherche");
+    const field = (label, tag, attr) => {
+      const id = `index-coffre-recherche-${tag}`;
+      el.createEl("label", { text: label, attr: { for: id } });
+      return el.createEl(tag, { attr: Object.assign({ id }, attr) });
+    };
+    this.select = field("Propriété", "select", { class: "dropdown" });
+    this.input = field("Valeur", "input", { type: "search", placeholder: "Choisir ou taper une valeur" });
+    this.status = el.createDiv({ cls: "index-coffre-recherche-total", attr: { role: "status" } });
+    this.list = el.createDiv({ cls: "index-coffre-recherche-liste" });
+    this.select.addEventListener("change", () => {
+      this.prop = this.select.value;
+      this.setText("");
+    });
+    this.input.addEventListener("input", () => {
+      this.text = this.input.value;
+      this.renderList();
+    });
+    const reload = (f) => {
+      if (f && f.path === JSON_PATH) this.reload();
+    };
+    this.registerEvent(this.app.vault.on("modify", reload));
+    this.registerEvent(this.app.vault.on("create", reload));
+    await this.reload();
+  }
+  async onClose() {
+    this.contentEl.empty();
+  }
+  setText(text) {
+    this.text = text;
+    this.input.value = text;
+    this.renderList();
+  }
+  async reload() {
+    let error = "";
+    try {
+      const file = this.app.vault.getAbstractFileByPath(JSON_PATH);
+      if (!(file instanceof obsidian.TFile)) error = "L'index n'existe pas encore. Il se crée tout seul quelques secondes après l'ouverture du coffre.";
+      else this.entries = searchEntries(JSON.parse(await this.app.vault.cachedRead(file)));
+    } catch (err) {
+      console.error(LOG, err);
+      error = "L'index est illisible pour le moment.";
+    }
+    // Index absent ou en cours d'écriture : la dernière liste connue reste affichée.
+    if (error && !this.entries.length) {
+      this.status.setText(error);
+      return;
+    }
+    const props = searchProps(this.entries);
+    if (!props.some((p) => p.prop === this.prop)) this.prop = props.length ? props[0].prop : "";
+    this.select.empty();
+    for (const p of props) this.select.createEl("option", { value: p.prop, text: `${p.label} (${p.count})` });
+    this.select.value = this.prop;
+    this.renderList();
+  }
+  row(title, detail, onClick) {
+    const b = this.list.createEl("button", { cls: "index-coffre-recherche-ligne" });
+    b.createSpan({ cls: "index-coffre-recherche-nom", text: title });
+    if (detail) b.createSpan({ cls: "index-coffre-recherche-detail", text: detail });
+    b.addEventListener("click", onClick);
+    b.addEventListener("auxclick", (e) => e.button === 1 && onClick(e));
+    return b;
+  }
+  renderList() {
+    this.list.empty();
+    if (!searchKey(this.text)) {
+      const values = searchValueList(this.entries, this.prop);
+      this.status.setText(values.length > 1 ? `${values.length} valeurs` : `${values.length} valeur`);
+      for (const v of values) this.row(v.label, String(v.count), () => this.setText(v.label)).addClass("is-valeur");
+      return;
+    }
+    const found = searchMatches(this.entries, this.prop, this.text);
+    this.status.setText(found.length > 1 ? `${found.length} notes` : found.length ? "1 note" : "Aucune note");
+    for (const m of found) {
+      const b = this.row(m.entry.nom, `${m.values.join(", ")} · ${folderLabel(m.entry.dossier)}`, (e) => this.openEntry(m.entry.chemin, e));
+      b.setAttr("title", m.entry.chemin);
+    }
+  }
+  async openEntry(path, e) {
+    // Jamais openLinkText ici : il créerait une note vide si l'index est en retard sur un renommage.
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof obsidian.TFile)) {
+      new obsidian.Notice("Cette note a été déplacée ou supprimée. La liste se met à jour dans quelques secondes.");
+      return;
+    }
+    await this.app.workspace.getLeaf(obsidian.Keymap.isModEvent(e)).openFile(file);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Le module
 // ---------------------------------------------------------------------------
 
@@ -2943,6 +3117,13 @@ class VaultIndexPlugin extends obsidian.Plugin {
     // Panneau « Propriétés et rétroliens » pour les notes, les PDF, les images et les autres fichiers.
     this.lastDescribable = null;
     this.registerView(META_VIEW, (leaf) => new FileMetaView(leaf, this));
+    this.registerView(SEARCH_VIEW, (leaf) => new PropSearchView(leaf, this));
+    this.addCommand({
+      id: "recherche-propriete",
+      name: "Rechercher par propriété",
+      callback: () => this.revealSearch()
+    });
+    if (typeof this.addRibbonIcon === "function") this.addRibbonIcon("list-filter", "Rechercher par propriété", () => this.revealSearch());
     this.addCommand({
       id: "proprietes-fichier",
       name: "Afficher les propriétés et rétroliens",
@@ -3097,6 +3278,18 @@ class VaultIndexPlugin extends obsidian.Plugin {
     const target = file || this.lastDescribable;
     if (view instanceof FileMetaView && target) view.show(target);
     if (focus) ws.setActiveLeaf(leaf, { focus: true });
+  }
+
+  async revealSearch() {
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(SEARCH_VIEW)[0];
+    if (!leaf) {
+      leaf = ws.getLeftLeaf(false);
+      if (!leaf) return;
+      await leaf.setViewState({ type: SEARCH_VIEW, active: true });
+    }
+    await ws.revealLeaf(leaf);
+    ws.setActiveLeaf(leaf, { focus: true });
   }
 
   // Le fichier « Métadonnées des fichiers.json » : dans « 3 Ressources » de préférence, sinon le plus proche de la racine.
@@ -3863,4 +4056,4 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
 module.exports = VaultIndexPlugin;
 module.exports.default = VaultIndexPlugin;
-module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase, mergeProps, splitHeader, renameInValue, META_DEFAULT_PATH, HEADERS_NAME };
+module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase, mergeProps, splitHeader, renameInValue, META_DEFAULT_PATH, HEADERS_NAME, searchEntries, searchProps, searchValueList, searchMatches };
