@@ -52,9 +52,36 @@ Les autres modules lisent et écrivent par `app.plugins.plugins["index-coffre"].
 
 Le dossier `modeles` contient les modèles Templater adaptés. `Ressource.md` fonctionne dans les deux cas.
 
+## Archives
+
+Une note, un fichier ou un dossier est archivé quand sa propriété `état` vaut `Archivé`. Rien n'est déplacé ni supprimé : l'élément est seulement masqué dans l'explorateur de fichiers et dans le graphe (module « Graphe du coffre » 0.17.0). À l'ouverture d'Obsidian, les archives sont masquées. Le bouton en forme de boîte, en haut de l'explorateur, les affiche ou les masque partout.
+
+Sur ordinateur, le module vérifie les archives une minute après l'ouverture, puis une fois par jour :
+
+- un fichier pas modifié depuis plus de 2 mois est archivé (date de modification du fichier sur l'ordinateur) ;
+- une note vide (sans texte, sans propriété remplie et sans lien) créée depuis plus de 7 jours est archivée. `créé` et `type`, remplis tout seuls, ne comptent pas ;
+- si plusieurs notes ont le même texte, la plus récemment modifiée reste active et les autres sont archivées ;
+- un dossier est archivé quand tout son contenu l'est.
+
+Ne sont jamais archivés automatiquement : « 00 Boîte de réception », « 2 Domaines » (sauf les pages de catégorie vides et reliées à rien), les dossiers de `notes_exclues`, les fichiers JSON et l'index.
+
+Une archive automatique est retirée dès que le fichier est modifié, ou que son motif disparaît (page de catégorie reliée de nouveau, note d'origine d'un doublon supprimée). Une archive faite à la main n'est jamais retirée toute seule. Un élément désarchivé à la main n'est plus jamais archivé tout seul, et pour un dossier cela vaut pour tout son contenu.
+
+La partie `archives` du JSON garde le mode (`auto`, `manuel` ou `actif`), la date et le motif de chaque archive, ainsi que l'état d'avant :
+
+```json
+{
+  "archives": { "<chemin>": { "mode": "auto", "le": "2026-12-23 17:00:00", "motif": "anciennete", "avant": "En cours" } }
+}
+```
+
+Commandes : « Vérifier les archives maintenant », « Afficher ou masquer les archives », et « Retirer toutes les archives automatiques et suspendre l'archivage » (retour arrière complet).
+
+Les autres modules lisent `app.plugins.plugins["index-coffre"].api.archives` (`affichees`, `afficher`, `estArchive`, `estMasque`) et suivent l'événement `index-coffre:archives`.
+
 ## Panneau « Propriétés et rétroliens »
 
-Les notes et tous les autres fichiers (PDF, images, canvas, Bases…) partagent un même panneau de propriétés, avec ces champs : Résumé, Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes. Les choix faits dans le panneau sont écrits dans `Métadonnées des fichiers.json`. Pour une note, ils sont écrits dans son en-tête tant que la commande de déplacement n'a pas été lancée.
+Les notes et tous les autres fichiers (PDF, images, canvas, Bases…) partagent un même panneau de propriétés, avec ces champs : État (et un bouton pour archiver ou désarchiver), Résumé, Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes. Les choix faits dans le panneau sont écrits dans `Métadonnées des fichiers.json`. Pour une note, ils sont écrits dans son en-tête tant que la commande de déplacement n'a pas été lancée.
 
 Les dossiers utilisent le même panneau, avec les champs État (avec les valeurs déjà utilisées en suggestion) et Résumé. Pour l'ouvrir, choisir « Propriétés et rétroliens » dans le menu du dossier, la commande « Afficher les propriétés du dossier de la note ouverte », ou le bouton du panneau vide. Un dossier renommé ou déplacé garde sa note d'état, ainsi que les propriétés des fichiers qu'il contient.
 

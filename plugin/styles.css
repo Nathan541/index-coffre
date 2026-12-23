@@ -206,3 +206,11 @@
 .index-coffre .index-coffre-item .index-coffre-item-folder { flex-shrink: 1; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
 .is-mobile .index-coffre .index-coffre-item .index-coffre-item-resume { display: none; }
 .is-mobile .index-coffre .index-coffre-item .index-coffre-item-name { flex: 1 1 auto; }
+
+/* Archives : éléments en italique dans l'explorateur quand elles sont affichées, et ligne « État » du panneau. */
+.nav-files-container .tree-item-self.index-coffre-archive .tree-item-inner { font-style: italic; opacity: 0.75; }
+.index-coffre-fiche .index-coffre-fiche-etat { flex-wrap: wrap; }
+.index-coffre-fiche-archive { flex: 1 0 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.index-coffre-fiche-archive .index-coffre-fiche-aucun { color: var(--text-muted); padding-top: 0; }
+.index-coffre-fiche-bouton-archive { display: inline-flex; align-items: center; gap: 6px; }
+.is-mobile .index-coffre-fiche-bouton-archive { min-height: 44px; }

@@ -30,6 +30,8 @@ const META_DEFAULT_PATH = `3 Ressources/${META_NAME}`;
 const NOTES_KEY = "proprietes_des_notes";
 const NOTES_JSON = "json";
 const EXCLUDED_KEY = "notes_exclues";
+// Partie du JSON qui dit, pour chaque archive, si elle est automatique ou faite à la main, et depuis quand.
+const ARCHIVES_KEY = "archives";
 // Les modèles gardent leur en-tête : il sert à créer les nouvelles notes.
 const DEFAULT_EXCLUDED = ["3 Ressources/Modèles"];
 // En-têtes d'origine, au caractère près, pour pouvoir revenir en arrière.
@@ -812,6 +814,7 @@ function splitMeta(app, data) {
   return {
     entries,
     folders,
+    archives: data && isPlainObject(data[ARCHIVES_KEY]) ? data[ARCHIVES_KEY] : {},
     notesInJson: !!data && data[NOTES_KEY] === NOTES_JSON,
     excluded: data && Array.isArray(data[EXCLUDED_KEY]) ? data[EXCLUDED_KEY].filter((x) => typeof x === "string" && x) : DEFAULT_EXCLUDED.slice()
   };
@@ -941,7 +944,7 @@ async function readFileMeta(app) {
     const data = text.trim() ? JSON.parse(text) : {};
     return Object.assign({ path: file.path, error: null }, splitMeta(app, data));
   } catch (err) {
-    return { path: file.path, entries: {}, folders: {}, notesInJson: false, excluded: DEFAULT_EXCLUDED.slice(), error: err && err.message ? err.message : String(err) };
+    return { path: file.path, entries: {}, folders: {}, archives: {}, notesInJson: false, excluded: DEFAULT_EXCLUDED.slice(), error: err && err.message ? err.message : String(err) };
   }
 }
 
@@ -1319,7 +1322,7 @@ function buildJson(data, now) {
   const meta = data.fileMeta;
   const out = {
     description:
-      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des notes, des autres fichiers (PDF, images…), des Bases et des dossiers viennent de « Métadonnées des fichiers.json » (pour une note, aussi de son en-tête s'il existe encore) : leurs liens [[...]] comptent comme liens sortants du fichier ou du dossier et rétroliens de la note visée. Si metadonnees_fichiers.proprietes_des_notes vaut « json », les propriétés d'une note se lisent ici ou dans « Métadonnées des fichiers.json », et ne doivent plus être écrites en tête de la note. La liste dossiers ne contient que les dossiers qui ont des propriétés (par exemple état = Archivé pour un projet archivé) : ces propriétés valent pour le dossier et tout son contenu. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre. Pour chaque note : taille = poids du fichier en octets, taille_texte = nombre de caractères du texte hors propriétés et hors blocs de code vides, vide = true si ce texte est vide (la liste est aussi dans notes_vides), proprietes_remplies = noms des propriétés qui ont une valeur, resume = une ligne tirée de la propriété resume (resume_source = propriete) ou du début du texte (resume_source = texte).",
+      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des notes, des autres fichiers (PDF, images…), des Bases et des dossiers viennent de « Métadonnées des fichiers.json » (pour une note, aussi de son en-tête s'il existe encore) : leurs liens [[...]] comptent comme liens sortants du fichier ou du dossier et rétroliens de la note visée. Si metadonnees_fichiers.proprietes_des_notes vaut « json », les propriétés d'une note se lisent ici ou dans « Métadonnées des fichiers.json », et ne doivent plus être écrites en tête de la note. La liste dossiers ne contient que les dossiers qui ont des propriétés (par exemple état = Archivé pour un projet archivé) : ces propriétés valent pour le dossier et tout son contenu. état = Archivé sur une note, un fichier ou un dossier veut dire qu'il est masqué dans l'explorateur et le graphe d'Obsidian : il n'est ni déplacé ni supprimé. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre. Pour chaque note : taille = poids du fichier en octets, taille_texte = nombre de caractères du texte hors propriétés et hors blocs de code vides, vide = true si ce texte est vide (la liste est aussi dans notes_vides), proprietes_remplies = noms des propriétés qui ont une valeur, resume = une ligne tirée de la propriété resume (resume_source = propriete) ou du début du texte (resume_source = texte).",
     mis_a_jour: formatDate(now)
   };
   if (meta) out.metadonnees_fichiers = meta.error ? { chemin: meta.path, erreur: meta.error } : {
@@ -2444,7 +2447,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
 
 const META_VIEW = "index-coffre-proprietes-fichier";
 const META_DESCRIPTION =
-  "Propriétés des notes, des autres fichiers (PDF, images...) et des dossiers. Si « proprietes_des_notes » vaut « json », les propriétés des notes sont écrites ici et plus en tête des notes. Dans « fichiers », clé = chemin du fichier ou de la note (avec .md) depuis la racine du coffre. Dans « dossiers », clé = chemin du dossier, et les propriétés valent pour le dossier et tout son contenu. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers et des dossiers.";
+  "Propriétés des notes, des autres fichiers (PDF, images...) et des dossiers. Si « proprietes_des_notes » vaut « json », les propriétés des notes sont écrites ici et plus en tête des notes. Dans « fichiers », clé = chemin du fichier ou de la note (avec .md) depuis la racine du coffre. Dans « dossiers », clé = chemin du dossier, et les propriétés valent pour le dossier et tout son contenu. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers et des dossiers. « état » = « Archivé » masque une note, un fichier ou un dossier dans Obsidian, sans le déplacer ni le supprimer. « archives » est tenu par le module : mode auto (archivé tout seul, avec le motif), manuel (archivé à la main, jamais retiré tout seul) ou actif (désarchivé à la main, jamais archivé tout seul).";
 const DOMAINS_ROOT = "2 Domaines";
 // Mêmes champs que le modèle « Ressource » des notes. Les champs « domaine » relient des pages de 2 Domaines/<dossier>.
 const META_FIELDS = [
@@ -2620,7 +2623,8 @@ class FileMetaView extends obsidian.ItemView {
       el.createDiv({ cls: "index-coffre-fiche-vide", text: `« ${META_NAME} » est illisible. Corrigez-le avant de modifier les propriétés.` });
       return;
     }
-    const fields = fieldsOf(file);
+    // « État » en premier, pour tous : c'est lui qui dit si l'élément est archivé.
+    const fields = [STATE_FIELD].concat(fieldsOf(file).filter((f) => f.prop !== STATE_PROP));
     const json = isDir ? data.folders[file.path] : data.entries[file.path];
     const stored = note ? mergeProps(isPlainObject(json) ? json : {}, this.plugin.headerProps(file)) : json;
     const entry = Object.assign(emptyEntry(fields), isPlainObject(stored) ? stored : {});
@@ -2633,8 +2637,10 @@ class FileMetaView extends obsidian.ItemView {
       const cell = row(field.label);
       if (field.kind === "texte") this.textField(cell, field, entry[field.prop]);
       else if (field.kind === "date") this.dateField(cell, field, entry[field.prop]);
-      else if (field.kind === "choix") this.choiceField(cell, field, entry[field.prop], data);
-      else this.domainField(cell, field, entry[field.prop]);
+      else if (field.kind === "choix") {
+        this.choiceField(cell, field, entry[field.prop], data);
+        if (field.prop === STATE_PROP) this.archiveRow(cell, file, isArchivedValue(entry[STATE_PROP]), data.archives[file.path]);
+      } else this.domainField(cell, field, entry[field.prop]);
     }
     // Propriétés ajoutées à la main dans le fichier JSON (par exemple statut ou tags).
     for (const key of Object.keys(entry)) {
@@ -2706,6 +2712,35 @@ class FileMetaView extends obsidian.ItemView {
       this.openTarget(target, e);
     });
     return a;
+  }
+  // Sous « État » : d'où vient l'archive, et le bouton pour archiver ou désarchiver à la main.
+  archiveRow(cell, target, archived, mark) {
+    const above = archived ? null : ancestorsOf(target.path).find((p) => this.plugin.archivedPaths.has(p));
+    const line = cell.createDiv({ cls: "index-coffre-fiche-archive" });
+    cell.addClass("index-coffre-fiche-etat");
+    if (archived || above) {
+      const known = isPlainObject(mark) ? mark : {};
+      const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(known.le || "");
+      const date = day ? ` le ${day[3]}/${day[2]}/${day[1]}` : "";
+      const text = above
+        ? `Archivé avec le dossier « ${labelOf(above)} »`
+        : known.mode === "auto"
+          ? `Archivé automatiquement${date} : ${REASONS[known.motif] || "règle inconnue"}`
+          : `Archivé à la main${date}`;
+      line.createDiv({ cls: "index-coffre-fiche-aucun", text });
+    }
+    const b = line.createEl("button", { cls: "index-coffre-fiche-bouton-archive" });
+    this.addIconEl(b, above ? "folder" : archived ? "archive-restore" : "archive");
+    b.createSpan({ text: above ? "Voir ce dossier" : archived ? "Désarchiver" : "Archiver" });
+    b.addEventListener("click", async () => {
+      if (above) return this.show(this.app.vault.getAbstractFileByPath(above));
+      try {
+        await (archived ? this.plugin.unarchive(target) : this.plugin.setState(target, ARCHIVED));
+      } catch (err) {
+        new obsidian.Notice(`Impossible de changer l'état : ${err && err.message ? err.message : err}`);
+      }
+      if (target === this.file) await this.render();
+    });
   }
   textField(cell, field, value, deletable) {
     const text = fmText(value);
@@ -2901,6 +2936,219 @@ class FileMetaView extends obsidian.ItemView {
 }
 
 // ---------------------------------------------------------------------------
+// Archives
+// Une note, un fichier ou un dossier est archivé quand sa propriété « état » vaut « Archivé ». Rien n'est
+// déplacé ni supprimé. La partie « archives » du JSON garde l'origine de chaque archive :
+// - auto : archivé par le module. Retiré tout seul dès que le fichier est modifié ou que le motif disparaît.
+// - manuel (ou aucune indication) : archivé à la main, jamais retiré tout seul.
+// - actif : désarchivé à la main, jamais archivé tout seul. Pour un dossier, vaut aussi pour son contenu.
+// ---------------------------------------------------------------------------
+
+const STATE_PROP = "état";
+const ARCHIVED = "Archivé";
+const STATE_FIELD = { prop: STATE_PROP, label: "État", kind: "choix" };
+const ARCHIVES_EVENT = "index-coffre:archives";
+const ARCHIVE_MONTHS = 2;
+const EMPTY_DAYS = 7;
+const DAY_MS = 24 * 3600 * 1000;
+const REASONS = {
+  anciennete: "pas modifié depuis plus de 2 mois",
+  vide: "note vide",
+  categorie: "page de catégorie vide et reliée à rien",
+  doublon: "même texte qu'une note plus récente",
+  dossier: "tout son contenu est archivé"
+};
+// Remplies toutes seules à la création d'une page : elles ne disent rien de son contenu.
+const AUTO_PROPS = new Set(["créé", "created", "type", STATE_PROP]);
+
+const isArchivedValue = (v) => typeof v === "string" && v.trim().normalize("NFC") === ARCHIVED;
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const inFolder = (path, folder) => path === folder || path.startsWith(`${folder}/`);
+
+// Dossiers qui contiennent ce chemin, du plus proche au plus lointain.
+function ancestorsOf(path) {
+  const out = [];
+  for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) out.push(path.slice(0, i));
+  return out;
+}
+function archiveStamp(date) {
+  return `${formatDate(date)}:${pad2(date.getSeconds())}`;
+}
+function stampTime(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(String(text || ""));
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : 0;
+}
+// Texte d'une note sans en-tête ni bloc de code vide (« sommaire »). Un commentaire compte comme du texte.
+function archiveText(raw) {
+  return String(raw)
+    .replace(/^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, "")
+    .replace(/^(```|~~~)[^\n]*\r?\n\s*\1[^\n]*$/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Ce qu'il faut savoir de chaque fichier et de chaque dossier pour décider. only : notes dont le texte est à lire.
+async function archiveFacts(app, meta, now, only) {
+  const env = createEnv(app, { fileMeta: meta, now });
+  const files = [];
+  for (const f of env.files) {
+    const props = env.propsOf(f);
+    const item = { path: f.path, note: f.extension === "md", mtime: f.stat ? f.stat.mtime : 0, ctime: f.stat ? f.stat.ctime : 0, state: props[STATE_PROP] };
+    if (item.note) {
+      item.json = meta.notesInJson && !keepsHeader(f.path, meta.excluded);
+      item.text = null;
+      if (!only || only.has(f.path)) {
+        try {
+          const raw = await app.vault.cachedRead(f);
+          // Fichier pas encore téléchargé par la synchronisation : texte inconnu, jamais pris pour une note vide.
+          item.text = !raw && f.stat && f.stat.size > 0 ? null : archiveText(raw);
+        } catch (err) {}
+      }
+      item.filled = filledProps(props).filter((k) => !AUTO_PROPS.has(k)).length;
+      const others = (o) => Object.keys(o || {}).filter((p) => p !== f.path).length;
+      item.links = others(env.resolvedLinks[f.path]) + others(env.unresolvedLinks[f.path]) + (env.backlinks.get(f.path) || []).length;
+    }
+    files.push(item);
+  }
+  const all = app.vault.getAllLoadedFiles ? app.vault.getAllLoadedFiles() : [];
+  const folders = all
+    .filter((f) => describableFolder(f) && Array.isArray(f.children))
+    .map((f) => ({ path: f.path, state: (env.folderProps.get(f.path) || {})[STATE_PROP], children: f.children.map((c) => c.path) }));
+  return { files, folders };
+}
+
+// Décide quoi archiver et quoi remettre actif, sans rien écrire.
+// releaseOnly : ne fait que remettre actif (après une modification dans le coffre).
+function planArchives(facts, meta, now, releaseOnly) {
+  const plan = { add: [], remove: [], kept: [] };
+  const limit = new Date(now.getTime());
+  limit.setMonth(limit.getMonth() - ARCHIVE_MONTHS);
+  const markOf = (path) => (isPlainObject(meta.archives[path]) ? meta.archives[path] : null);
+  const kindOf = (item) => {
+    const mark = markOf(item.path);
+    if (isArchivedValue(item.state)) return mark && mark.mode === "auto" && (!item.note || item.json) ? "auto" : "manuel";
+    return mark ? "actif" : "libre";
+  };
+  const folderKinds = new Map(facts.folders.map((d) => [d.path, kindOf(d)]));
+  // Le dossier le plus proche archivé ou désarchivé à la main décide pour tout son contenu.
+  const chosenAbove = (path) => {
+    const a = ancestorsOf(path).find((d) => folderKinds.get(d) === "manuel" || folderKinds.get(d) === "actif");
+    return a ? folderKinds.get(a) : null;
+  };
+  const never = (path) => inFolder(path, REPORT_FOLDER) || keepsHeader(path, meta.excluded) || /\.json$/i.test(path);
+  // « jamais », « categorie » (seulement une page de catégorie vide) ou « libre » (toutes les règles).
+  const zoneOf = (f) => {
+    if (never(f.path) || (f.note && !f.json) || chosenAbove(f.path) === "actif") return "jamais";
+    if (!inFolder(f.path, DOMAINS_ROOT)) return "libre";
+    return f.note && f.path.split("/").length === 3 ? "categorie" : "jamais";
+  };
+  const blank = (f) => f.note && f.text === "" && f.filled === 0 && f.links === 0;
+
+  // Notes au texte identique : la plus récemment modifiée reste, les autres sont des doublons.
+  const copies = new Map();
+  if (!releaseOnly) {
+    const groups = new Map();
+    for (const f of facts.files) {
+      if (!f.note || !f.text || kindOf(f) === "manuel" || chosenAbove(f.path) === "manuel") continue;
+      if (!groups.has(f.text)) groups.set(f.text, []);
+      groups.get(f.text).push(f);
+    }
+    for (const list of groups.values()) {
+      list.sort((a, b) => b.mtime - a.mtime || b.links - a.links || comparePaths(a.path, b.path));
+      for (const f of list.slice(1)) copies.set(f.path, list[0].path);
+    }
+  }
+
+  const reasonOf = (f) => {
+    const zone = zoneOf(f);
+    if (zone === "jamais") return null;
+    const settled = f.ctime > 0 && f.ctime < now.getTime() - EMPTY_DAYS * DAY_MS;
+    if (zone === "categorie") return blank(f) && settled ? "categorie" : null;
+    if (f.mtime > 0 && f.mtime < limit.getTime()) return "anciennete";
+    if (blank(f) && settled) return "vide";
+    return copies.has(f.path) ? "doublon" : null;
+  };
+  const paths = new Set(facts.files.map((f) => f.path));
+  const stays = (f) => {
+    if (reasonOf(f)) return true;
+    const mark = markOf(f.path);
+    if (zoneOf(f) === "jamais") return false;
+    // Texte pas encore connu : on attend avant de décider.
+    if (f.note && f.text === null) return true;
+    if (f.mtime >= stampTime(mark.le) + 1000) return false;
+    if (mark.motif === "vide" || mark.motif === "categorie") return blank(f);
+    if (mark.motif === "doublon") return paths.has(mark.copie_de);
+    return true;
+  };
+
+  // État après la vérification : « archive », « actif », ou « vide » (dossier sans aucun fichier, ignoré).
+  const after = new Map();
+  for (const f of facts.files) {
+    const kind = kindOf(f);
+    let archived = kind === "manuel";
+    if (kind === "auto") {
+      archived = stays(f);
+      if (!archived) plan.remove.push({ path: f.path, folder: false });
+    } else if (kind === "libre" && !releaseOnly && chosenAbove(f.path) !== "manuel") {
+      const motif = reasonOf(f);
+      archived = !!motif;
+      if (motif) plan.add.push(Object.assign({ path: f.path, folder: false, motif }, motif === "doublon" ? { copie_de: copies.get(f.path) } : {}));
+    } else if (kind === "actif" && markOf(f.path).mode !== "actif") plan.kept.push(f.path);
+    after.set(f.path, archived ? "archive" : "actif");
+  }
+  const depth = (p) => p.split("/").length;
+  for (const d of facts.folders.slice().sort((a, b) => depth(b.path) - depth(a.path) || comparePaths(a.path, b.path))) {
+    const kind = kindOf(d);
+    const inside = d.children.map((c) => after.get(c) || "actif").filter((s) => s !== "vide");
+    const full = inside.length > 0 && inside.every((s) => s === "archive");
+    const allowed = !never(d.path) && !inFolder(d.path, DOMAINS_ROOT) && chosenAbove(d.path) !== "actif";
+    let archived = kind === "manuel";
+    if (kind === "auto") {
+      archived = full && allowed;
+      if (!archived) plan.remove.push({ path: d.path, folder: true });
+    } else if (kind === "libre" && full && allowed && !releaseOnly && chosenAbove(d.path) !== "manuel") {
+      archived = true;
+      plan.add.push({ path: d.path, folder: true, motif: "dossier" });
+    } else if (kind === "actif" && markOf(d.path).mode !== "actif") plan.kept.push(d.path);
+    after.set(d.path, archived ? "archive" : inside.length ? "actif" : "vide");
+  }
+  return plan;
+}
+
+// Fiche d'un fichier ou d'un dossier dans le JSON lu, créée vide au besoin.
+function entryIn(data, path, folder) {
+  const section = folder ? data.dossiers : data.fichiers;
+  // Dossier rangé par erreur dans « fichiers » : son entrée passe dans « dossiers ».
+  if (folder && !isPlainObject(section[path]) && isPlainObject(data.fichiers[path])) {
+    section[path] = data.fichiers[path];
+    delete data.fichiers[path];
+  }
+  if (!isPlainObject(section[path])) section[path] = {};
+  return section[path];
+}
+function marksIn(data) {
+  if (!isPlainObject(data[ARCHIVES_KEY])) {
+    data[ARCHIVES_KEY] = {};
+    data.description = META_DESCRIPTION;
+  }
+  return data[ARCHIVES_KEY];
+}
+// Retire une archive automatique : l'état d'avant revient, et une fiche créée pour l'archive disparaît.
+function releaseIn(data, path, folder) {
+  const marks = marksIn(data);
+  const mark = marks[path];
+  if (!isPlainObject(mark) || mark.mode !== "auto") return false;
+  delete marks[path];
+  const section = folder ? data.dossiers : data.fichiers;
+  const entry = section[path];
+  if (!isPlainObject(entry) || !isArchivedValue(entry[STATE_PROP])) return true;
+  if (hasOwn(mark, "avant")) entry[STATE_PROP] = mark.avant;
+  else delete entry[STATE_PROP];
+  if (!Object.keys(entry).length) delete section[path];
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // Le module
 // ---------------------------------------------------------------------------
 
@@ -2920,11 +3168,18 @@ class VaultIndexPlugin extends obsidian.Plugin {
       if (mine) this.viewState = Object.assign({}, mine, { open: null });
       // Ouverture automatique du panneau « Propriétés et rétroliens » : réglée par appareil.
       this.panneauAuto = Object.assign({ ordinateur: true, mobile: false }, (saved && saved.panneauAuto) || {});
+      this.archivageAuto = !(saved && saved.archivageAuto === false);
     } catch (err) {}
     if (!this.panneauAuto) this.panneauAuto = { ordinateur: true, mobile: false };
+    if (this.archivageAuto === undefined) this.archivageAuto = true;
     // Copie en mémoire de « Métadonnées des fichiers.json », pour répondre tout de suite aux autres modules.
-    this.meta = { entries: {}, folders: {}, notesInJson: false, excluded: DEFAULT_EXCLUDED.slice() };
+    this.meta = { entries: {}, folders: {}, archives: {}, notesInJson: false, excluded: DEFAULT_EXCLUDED.slice() };
     this.metaLoaded = false;
+    // Archives masquées à chaque ouverture d'Obsidian. archivedPaths : fichiers et dossiers archivés eux-mêmes.
+    this.archivesShown = false;
+    this.archivedPaths = new Set();
+    this.explorers = new Map();
+    this.lastArchiveCheck = 0;
     this.metaQueue = [];
     this.renames = [];
     this.deletedNotes = new Set();
@@ -2980,6 +3235,21 @@ class VaultIndexPlugin extends obsidian.Plugin {
       name: "Remettre les propriétés dans les notes",
       callback: () => this.confirmMove(false)
     });
+    this.addCommand({
+      id: "verifier-archives",
+      name: "Vérifier les archives maintenant",
+      callback: () => this.checkArchives({ manual: true })
+    });
+    this.addCommand({
+      id: "afficher-archives",
+      name: "Afficher ou masquer les archives",
+      callback: () => this.showArchives()
+    });
+    this.addCommand({
+      id: "retirer-archives",
+      name: "Retirer toutes les archives automatiques et suspendre l'archivage",
+      callback: () => this.clearArchives()
+    });
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
         if (!describable(file) && !describableFolder(file) && !isNote(file)) return;
@@ -3029,6 +3299,10 @@ class VaultIndexPlugin extends obsidian.Plugin {
           if (file && file.extension !== "md") this.onFileEvent(file.path);
         })
       );
+      this.registerEvent(this.app.workspace.on("layout-change", () => this.setupExplorers()));
+      this.setupExplorers();
+      // À l'ouverture d'Obsidian, puis une fois par jour. Regardé chaque minute, pour tenir compte de la mise en veille.
+      if (this.ownsArchives()) this.archiveTimer = window.setInterval(() => this.dailyArchives(), 60000);
       this.schedule();
     });
   }
@@ -3046,7 +3320,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
   }
 
   saveSettings() {
-    this.saveData({ viewStates: this.savedViews || {}, panneauAuto: this.panneauAuto }).catch((err) => console.error(LOG, err));
+    this.saveData({ viewStates: this.savedViews || {}, panneauAuto: this.panneauAuto, archivageAuto: this.archivageAuto }).catch((err) => console.error(LOG, err));
   }
 
   // --- Panneau « Propriétés et rétroliens » ---
@@ -3150,6 +3424,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
     if (before.notesInJson !== next.notesInJson) {
       this.app.workspace.getLeavesOfType("markdown").forEach((l) => this.syncNoteAction(l.view));
     }
+    this.refreshArchives();
     const changed = [];
     for (const section of ["entries", "folders"]) {
       const a = before[section];
@@ -3214,6 +3489,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
       if (!touched) return false;
       data.fichiers = sortKeys(data.fichiers);
       data.dossiers = sortKeys(data.dossiers);
+      if (isPlainObject(data[ARCHIVES_KEY])) data[ARCHIVES_KEY] = sortKeys(data[ARCHIVES_KEY]);
       written = data;
       return true;
     };
@@ -3291,6 +3567,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
     }
     const reused = this.deletedNotes.has(path);
     await this.editFileMeta((data) => {
+      if (reused && isPlainObject(data[ARCHIVES_KEY])) delete data[ARCHIVES_KEY][path];
       // Les propriétés déjà données à la note sont gardées, sauf celles d'une note supprimée du même nom.
       const before = !reused && isPlainObject(data.fichiers[path]) ? data.fichiers[path] : {};
       const entry = Object.assign({}, before);
@@ -3308,6 +3585,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
     if (!this.notesInJson(path)) return this.app.vault.create(path, `---\n${obsidian.stringifyYaml(props)}---\n`);
     await this.editFileMeta((data) => {
       data.fichiers[path] = props;
+      if (isPlainObject(data[ARCHIVES_KEY])) delete data[ARCHIVES_KEY][path];
     });
     this.deletedNotes.delete(path);
     return this.app.vault.create(path, "");
@@ -3319,6 +3597,16 @@ class VaultIndexPlugin extends obsidian.Plugin {
     return {
       version: 1,
       evenement: PROPS_EVENT,
+      // Archives : affichées ou masquées partout à la fois (explorateur et graphe).
+      archives: {
+        evenement: ARCHIVES_EVENT,
+        get affichees() {
+          return plugin.archivesShown;
+        },
+        afficher: (on) => plugin.showArchives(on),
+        estArchive: (path) => plugin.isArchived(path),
+        estMasque: (path) => plugin.isHidden(path)
+      },
       // Vrai pendant le déplacement des propriétés : les autres modules ne doivent rien écrire.
       get occupe() {
         return plugin.busy;
@@ -3334,10 +3622,259 @@ class VaultIndexPlugin extends obsidian.Plugin {
         plugin.editFileMeta((data) => {
           if (!isPlainObject(data.fichiers[from])) return false;
           data.fichiers[to] = JSON.parse(JSON.stringify(data.fichiers[from]));
+          // La copie d'une archive est une note active.
+          if (isArchivedValue(data.fichiers[to][STATE_PROP])) delete data.fichiers[to][STATE_PROP];
         }),
       // Notes fusionnées : les liens des propriétés vers « from » mènent à « to ».
       rediriger: (list) => plugin.renameMeta(list.map((r) => ({ oldPath: r.from, newPath: r.to, folder: false, linksOnly: true })))
     };
+  }
+
+  // --- Archives ---
+
+  // Seul l'ordinateur archive : sur téléphone, les dates de modification sont celles de la synchronisation.
+  ownsArchives() {
+    return !(obsidian.Platform && obsidian.Platform.isMobile);
+  }
+  stateOf(target) {
+    if (target instanceof obsidian.TFolder) return (this.meta.folders[target.path] || {})[STATE_PROP];
+    return isNote(target) ? this.propsOf(target)[STATE_PROP] : this.jsonProps(target.path)[STATE_PROP];
+  }
+  // Archivé lui-même, ou rangé dans un dossier archivé.
+  isArchived(path) {
+    return this.archivedPaths.has(path) || ancestorsOf(path).some((p) => this.archivedPaths.has(p));
+  }
+  isHidden(path) {
+    return !this.archivesShown && this.isArchived(path);
+  }
+  // Relit la liste des archives. L'explorateur et le graphe ne sont redessinés que si elle a changé.
+  refreshArchives() {
+    const next = new Set();
+    for (const [p, props] of Object.entries(this.meta.entries)) if (isPlainObject(props) && isArchivedValue(props[STATE_PROP])) next.add(p);
+    for (const [p, props] of Object.entries(this.meta.folders)) if (isPlainObject(props) && isArchivedValue(props[STATE_PROP])) next.add(p);
+    // Note qui a encore un en-tête : ses propriétés l'emportent sur le JSON.
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      const state = this.headerProps(f)[STATE_PROP];
+      if (isEmptyValue(state)) continue;
+      if (isArchivedValue(state)) next.add(f.path);
+      else next.delete(f.path);
+    }
+    const before = this.archivedPaths;
+    this.archivedPaths = next;
+    if (next.size !== before.size || [...next].some((p) => !before.has(p))) this.redrawArchives();
+  }
+  showArchives(on) {
+    const next = on === undefined ? !this.archivesShown : !!on;
+    if (next === this.archivesShown) return;
+    this.archivesShown = next;
+    this.redrawArchives();
+  }
+  redrawArchives() {
+    for (const [view, x] of this.explorers) {
+      this.syncArchiveButton(x.button);
+      if (typeof view.requestSort === "function") view.requestSort();
+    }
+    this.emit(ARCHIVES_EVENT);
+  }
+  syncArchiveButton(button) {
+    if (!button) return;
+    const label = this.archivesShown ? "Masquer les archives" : "Afficher les archives";
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-pressed", String(this.archivesShown));
+    button.classList.toggle("is-active", this.archivesShown);
+  }
+
+  // Explorateur de fichiers : bouton dans la barre du haut, et archives retirées de la liste qu'Obsidian affiche.
+  setupExplorers() {
+    const plugin = this;
+    const views = this.app.workspace.getLeavesOfType("file-explorer").map((l) => l.view);
+    for (const view of [...this.explorers.keys()]) if (!views.includes(view)) this.explorers.delete(view);
+    for (const view of views) {
+      if (!view || this.explorers.has(view) || typeof view.getSortedFolderItems !== "function") continue;
+      const sorted = view.getSortedFolderItems;
+      const reveal = view.revealInFolder;
+      const x = {
+        list(...args) {
+          return plugin.shownItems(sorted.apply(this, args));
+        },
+        // « Révéler dans l'explorateur » sur une archive masquée : les archives s'affichent.
+        reveal(file, ...rest) {
+          if (file && plugin.isHidden(file.path)) {
+            plugin.showArchives(true);
+            if (typeof this.sort === "function") this.sort();
+          }
+          return reveal.call(this, file, ...rest);
+        },
+        button: null
+      };
+      view.getSortedFolderItems = x.list;
+      if (typeof reveal === "function") view.revealInFolder = x.reveal;
+      if (view.headerDom && typeof view.headerDom.addNavButton === "function") {
+        x.button = view.headerDom.addNavButton("archive", "Afficher les archives", () => this.showArchives());
+        this.syncArchiveButton(x.button);
+      }
+      this.explorers.set(view, x);
+      if (typeof view.requestSort === "function") view.requestSort();
+    }
+  }
+  shownItems(items) {
+    return items.filter((item) => {
+      const archived = !!item.file && this.isArchived(item.file.path);
+      if (item.selfEl) item.selfEl.classList.toggle("index-coffre-archive", archived);
+      return !archived || this.archivesShown;
+    });
+  }
+  restoreExplorers() {
+    for (const [view, x] of this.explorers) {
+      // archivedPaths est vide : la liste repasse complète et les marques d'archive sont retirées.
+      if (typeof view.sort === "function") view.sort();
+      if (view.getSortedFolderItems === x.list) delete view.getSortedFolderItems;
+      if (view.revealInFolder === x.reveal) delete view.revealInFolder;
+      if (x.button) x.button.remove();
+    }
+    this.explorers.clear();
+  }
+
+  dailyArchives() {
+    if (!this.archivageAuto || Date.now() - this.lastArchiveCheck < DAY_MS) return;
+    this.checkArchives().catch((err) => console.error(LOG, err));
+  }
+  // Vrai quand Obsidian a relu les liens de toutes les notes : avant, une page peut paraître reliée à rien.
+  linksReady() {
+    const known = this.app.metadataCache.resolvedLinks || {};
+    const notes = this.app.vault.getMarkdownFiles();
+    // Une note illisible (1 % au plus) ne bloque pas l'archivage.
+    return notes.filter((f) => !hasOwn(known, f.path)).length * 100 <= notes.length;
+  }
+  // Archive ce qui doit l'être et remet actif ce qui a été modifié. Renvoie le détail, ou null si rien n'a pu être vérifié.
+  async checkArchives(options) {
+    const manual = !!(options && options.manual);
+    const fail = (why) => {
+      if (manual) new obsidian.Notice(`Archives non vérifiées : ${why}`);
+      return null;
+    };
+    if (!this.ownsArchives()) return fail("l'archivage automatique se fait sur l'ordinateur.");
+    if (this.archiving) return fail("une vérification est déjà en cours.");
+    if (this.busy || !this.metaLoaded || !this.metaCount() || !this.isVaultReady() || !this.linksReady()) return fail("le coffre n'est pas encore prêt, réessayez dans une minute.");
+    this.archiving = true;
+    try {
+      if (manual && !this.archivageAuto) {
+        this.archivageAuto = true;
+        this.saveSettings();
+      }
+      const plan = await this.runArchives(false);
+      this.lastArchiveCheck = Date.now();
+      const n = plan.add.length;
+      const m = plan.remove.length;
+      if (manual) new obsidian.Notice(n || m ? `Archives vérifiées : ${n} ${n > 1 ? "éléments archivés" : "élément archivé"}, ${m} ${m > 1 ? "remis actifs" : "remis actif"}.` : "Archives vérifiées : rien à changer.");
+      return plan;
+    } catch (err) {
+      console.error(LOG, err);
+      return fail(err && err.message ? err.message : String(err));
+    } finally {
+      this.archiving = false;
+    }
+  }
+  // Remet actif tout de suite ce qui a été modifié depuis son archivage.
+  async releaseArchives() {
+    if (!this.ownsArchives() || !this.archivageAuto || this.archiving || this.busy || !this.metaLoaded || !this.isVaultReady() || !this.linksReady()) return;
+    if (!Object.values(this.meta.archives).some((m) => isPlainObject(m) && m.mode === "auto")) return;
+    this.archiving = true;
+    try {
+      await this.runArchives(true);
+    } catch (err) {
+      console.error(LOG, err);
+    } finally {
+      this.archiving = false;
+    }
+  }
+  async runArchives(releaseOnly) {
+    const now = new Date();
+    const only = releaseOnly ? new Set(Object.keys(this.meta.archives).filter((p) => (this.meta.archives[p] || {}).mode === "auto")) : null;
+    const plan = planArchives(await archiveFacts(this.app, this.meta, now, only), this.meta, now, releaseOnly);
+    if (!plan.add.length && !plan.remove.length && !plan.kept.length) return plan;
+    const le = archiveStamp(now);
+    await this.editFileMeta((data) => {
+      const marks = marksIn(data);
+      for (const a of plan.add) {
+        const entry = entryIn(data, a.path, a.folder);
+        if (isArchivedValue(entry[STATE_PROP])) continue;
+        const mark = { mode: "auto", le, motif: a.motif };
+        if (a.copie_de) mark.copie_de = a.copie_de;
+        if (hasOwn(entry, STATE_PROP)) mark.avant = entry[STATE_PROP];
+        entry[STATE_PROP] = ARCHIVED;
+        marks[a.path] = mark;
+      }
+      for (const r of plan.remove) releaseIn(data, r.path, r.folder);
+      // État changé par un autre outil : c'est un choix, il est respecté.
+      for (const p of plan.kept) marks[p] = { mode: "actif", le };
+    });
+    return plan;
+  }
+
+  // Change l'état à la main. value undefined = retirer la propriété.
+  async setState(target, value) {
+    if (!this.metaLoaded) await this.refreshMeta();
+    const path = target.path;
+    const folder = target instanceof obsidian.TFolder;
+    const before = this.stateOf(target);
+    const on = isArchivedValue(value);
+    const was = isArchivedValue(before);
+    const put = (props) => {
+      if (value === undefined) delete props[STATE_PROP];
+      else props[STATE_PROP] = value;
+    };
+    const inHeader = isNote(target) && (!this.notesInJson(path) || Object.keys(this.headerProps(target)).length > 0);
+    if (inHeader) await this.editNoteProps(target, put);
+    if (!inHeader || on || was) {
+      await this.editFileMeta((data) => {
+        if (!inHeader) {
+          const fresh = folder && !isPlainObject(data.dossiers[path]) && !isPlainObject(data.fichiers[path]);
+          put(entryIn(data, path, folder));
+          if (fresh) data.dossiers[path] = Object.assign(emptyEntry(FOLDER_FIELDS), data.dossiers[path]);
+          // Fiche créée seulement pour l'archive : elle disparaît avec elle.
+          const section = folder ? data.dossiers : data.fichiers;
+          if (value === undefined && !Object.keys(section[path]).length) delete section[path];
+        }
+        if (!on && !was) return;
+        const marks = marksIn(data);
+        const le = archiveStamp(new Date());
+        const old = marks[path];
+        if (on) marks[path] = Object.assign({ mode: "manuel", le }, was && isPlainObject(old) && hasOwn(old, "avant") ? { avant: old.avant } : !was && before !== undefined ? { avant: before } : {});
+        else {
+          marks[path] = { mode: "actif", le };
+          // Dossier désarchivé : ce qui avait été archivé tout seul dedans revient avec lui.
+          if (folder) {
+            for (const p of Object.keys(marks)) if (p.startsWith(`${path}/`)) releaseIn(data, p, this.app.vault.getAbstractFileByPath(p) instanceof obsidian.TFolder);
+          }
+        }
+      });
+    }
+    this.refreshArchives();
+    if (was && !on) await this.releaseArchives();
+  }
+  // Désarchive à la main : l'état d'avant l'archivage revient.
+  unarchive(target) {
+    const mark = this.meta.archives[target.path];
+    return this.setState(target, isPlainObject(mark) && hasOwn(mark, "avant") ? mark.avant : undefined);
+  }
+  // Retour arrière complet : plus aucune archive automatique, et plus de vérification jusqu'à la prochaine demande.
+  async clearArchives() {
+    this.archivageAuto = false;
+    this.saveSettings();
+    let n = 0;
+    try {
+      await this.editFileMeta((data) => {
+        n = 0;
+        for (const p of Object.keys(marksIn(data))) if (releaseIn(data, p, isFolder(this.app, p))) n++;
+        if (!n) return false;
+      });
+      new obsidian.Notice(`${n} archives automatiques retirées. « Vérifier les archives maintenant » relance l'archivage.`, 10000);
+    } catch (err) {
+      console.error(LOG, err);
+      new obsidian.Notice(`Archives non retirées : ${err && err.message ? err.message : err}`);
+    }
+    return n;
   }
 
   // --- Déplacer les propriétés des notes dans le JSON, et retour ---
@@ -3637,6 +4174,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
   // Propriété d'une note, d'un fichier (dans « fichiers ») ou d'un dossier (dans « dossiers »). value undefined = supprimer.
   setMetaProp(target, prop, value) {
+    if (prop === STATE_PROP) return this.setState(target, value);
     if (isNote(target)) {
       return this.editNoteProps(target, (props) => {
         if (value === undefined) delete props[prop];
@@ -3692,7 +4230,17 @@ class VaultIndexPlugin extends obsidian.Plugin {
     };
     await this.editFileMeta((d) => {
       let changed = false;
+      const marks = isPlainObject(d[ARCHIVES_KEY]) ? d[ARCHIVES_KEY] : {};
       for (const r of list) {
+        if (!r.linksOnly) {
+          if (moveKeys(marks, r)) changed = true;
+          for (const m of Object.values(marks)) {
+            const from = isPlainObject(m) ? m.copie_de : null;
+            if (!from || !(from === r.oldPath || (r.folder && from.startsWith(`${r.oldPath}/`)))) continue;
+            m.copie_de = r.newPath + from.slice(r.oldPath.length);
+            changed = true;
+          }
+        }
         for (const section of [d.fichiers, d.dossiers]) {
           if (!r.linksOnly && moveKeys(section, r)) changed = true;
           for (const p of Object.keys(section)) {
@@ -3778,6 +4326,13 @@ class VaultIndexPlugin extends obsidian.Plugin {
     }
     for (const el of this.noteActions.values()) el.remove();
     this.noteActions.clear();
+    if (this.archiveTimer) window.clearInterval(this.archiveTimer);
+    this.archiveTimer = null;
+    this.archivedPaths = new Set();
+    this.restoreExplorers();
+    // Plus d'accès pour les autres modules : le graphe montre tout et retire son bouton.
+    this.api = null;
+    this.emit(ARCHIVES_EVENT);
   }
 
   onFileEvent(path, oldPath) {
@@ -3823,6 +4378,8 @@ class VaultIndexPlugin extends obsidian.Plugin {
     this.running = true;
     try {
       const now = new Date();
+      // Une archive modifiée depuis redevient active avant l'écriture de l'index.
+      await this.releaseArchives();
       const data = await buildIndexData(this.app, { indexPath: this.indexPath, now });
       if (data.notes.length === 0) {
         if (manual) new obsidian.Notice("Index du coffre : aucune note trouvée, index non écrit.");
@@ -3863,4 +4420,4 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
 module.exports = VaultIndexPlugin;
 module.exports.default = VaultIndexPlugin;
-module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase, mergeProps, splitHeader, renameInValue, META_DEFAULT_PATH, HEADERS_NAME };
+module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase, mergeProps, splitHeader, renameInValue, planArchives, archiveText, META_DEFAULT_PATH, HEADERS_NAME };
