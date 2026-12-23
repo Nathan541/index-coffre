@@ -64,10 +64,6 @@ Les dossiers utilisent le même panneau, avec les champs État (avec les valeurs
 
 Pour l'ouvrir, utiliser la commande « Index du coffre : Afficher les propriétés et rétroliens », ou « Propriétés et rétroliens » dans le menu du fichier (clic droit sur ordinateur, « ⋯ » puis « Propriétés et rétroliens » sur iPhone). Sur ordinateur, le panneau s'ouvre aussi tout seul à l'ouverture d'un fichier qui n'est pas une note. La commande « Ouvrir automatiquement le panneau des propriétés… » active ou désactive ce comportement, appareil par appareil.
 
-## Rechercher par propriété
-
-Le bouton « Rechercher par propriété » de la barre de gauche (ou la commande du même nom) ouvre un panneau : choisir une propriété, puis cliquer une valeur ou la taper. Les pages qui correspondent s'affichent, et un clic ouvre la page. Une valeur tapée est cherchée telle quelle, sinon parmi les valeurs qui la contiennent, sans tenir compte des majuscules ni des accents. Le panneau lit seulement `Index du coffre.json`, que les propriétés soient dans les en-têtes ou dans le JSON.
-
 ## Propriétés des pages en colonnes
 
 Le tableau de `Index du coffre.md` affiche en colonnes les propriétés des pages : Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes, en plus de Statut, Tags et Résumé. Elles valent pour les notes comme pour les fichiers décrits dans `Métadonnées des fichiers.json`. Les dossiers décrits y ont aussi une ligne, de type « Dossier ». La colonne Statut reprend la propriété `statut`, `status` ou `état`. Chaque colonne peut être masquée avec « ⋯ », puis « Propriétés affichées ».

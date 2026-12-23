@@ -206,16 +206,3 @@
 .index-coffre .index-coffre-item .index-coffre-item-folder { flex-shrink: 1; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
 .is-mobile .index-coffre .index-coffre-item .index-coffre-item-resume { display: none; }
 .is-mobile .index-coffre .index-coffre-item .index-coffre-item-name { flex: 1 1 auto; }
-
-/* Panneau « Rechercher par propriété » (barre latérale) */
-.index-coffre-recherche { padding: 12px; font-size: var(--font-ui-small); display: flex; flex-direction: column; }
-.index-coffre-recherche label { color: var(--text-muted); margin-bottom: 4px; }
-.index-coffre-recherche select, .index-coffre-recherche input { width: 100%; margin-bottom: 12px; flex-shrink: 0; }
-.index-coffre-recherche-total { color: var(--text-muted); margin-bottom: 4px; }
-.index-coffre-recherche-liste { display: flex; flex-direction: column; margin: 0 -8px; }
-.index-coffre-recherche button.index-coffre-recherche-ligne { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; height: auto; min-height: 28px; padding: 6px 8px; text-align: left; white-space: normal; background: transparent; box-shadow: none; border: 0; border-radius: var(--radius-s); cursor: pointer; flex-shrink: 0; }
-.index-coffre-recherche button.index-coffre-recherche-ligne:hover { background: var(--background-modifier-hover); }
-.index-coffre-recherche button.index-coffre-recherche-ligne:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
-.index-coffre-recherche button.index-coffre-recherche-ligne.is-valeur { flex-direction: row; justify-content: space-between; }
-.index-coffre-recherche-nom { color: var(--text-normal); overflow-wrap: anywhere; }
-.index-coffre-recherche-detail { color: var(--text-muted); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
