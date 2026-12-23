@@ -18,8 +18,9 @@ const INDEX_PATH = "Index du coffre.md";
 const JSON_PATH = "Index du coffre.json";
 const DELAY_MS = 5000;
 const DATE_LINE_PREFIX = "Mis à jour : ";
-// Fichier central des propriétés des fichiers non Markdown (PDF, images…), cherché partout dans le coffre.
-// Forme : { "fichiers": { "<chemin du fichier>": { "<propriété>": <valeur>, ... } } }.
+// Fichier central des propriétés des fichiers non Markdown (PDF, images…) et des dossiers, cherché partout dans le coffre.
+// Forme : { "fichiers": { "<chemin du fichier>": { "<propriété>": <valeur>, ... } },
+//           "dossiers": { "<chemin du dossier>": { "<propriété>": <valeur>, ... } } }.
 const META_NAME = "Métadonnées des fichiers.json";
 
 // ---------------------------------------------------------------------------
@@ -393,7 +394,8 @@ class Evaluator {
       case "embeds":
         return env.embedsOf(file);
       case "backlinks":
-        return (env.backlinks.get(file.path) || []).map((p) => new FileRef(env.fileAt(p)));
+        // Seulement les fichiers : un dossier décrit ou un fichier disparu n'a pas de FileRef.
+        return (env.backlinks.get(file.path) || []).map((p) => env.fileAt(p)).filter(Boolean).map((f) => new FileRef(f));
       case "file":
         return new FileRef(file);
     }
@@ -775,6 +777,25 @@ function linksInValue(v, out) {
   return list;
 }
 
+function isFolder(app, path) {
+  return !!path && app.vault.getAbstractFileByPath(path) instanceof obsidian.TFolder;
+}
+
+// Sépare les entrées du fichier de métadonnées : fichiers d'un côté, dossiers de l'autre.
+// Une entrée de dossier rangée par erreur dans « fichiers » est reconnue et traitée comme un dossier.
+function splitMeta(app, data) {
+  const entries = {};
+  const folders = {};
+  const fichiers = data && isPlainObject(data.fichiers) ? data.fichiers : {};
+  const dossiers = data && isPlainObject(data.dossiers) ? data.dossiers : {};
+  for (const [path, props] of Object.entries(fichiers)) {
+    if (isFolder(app, path) && !Object.prototype.hasOwnProperty.call(dossiers, path)) folders[path] = props;
+    else entries[path] = props;
+  }
+  for (const [path, props] of Object.entries(dossiers)) folders[path] = props;
+  return { entries, folders };
+}
+
 // Lit « Métadonnées des fichiers.json » (dans « 3 Ressources » de préférence, sinon le plus proche de la racine).
 async function readFileMeta(app) {
   const candidates = app.vault.getFiles().filter((f) => f.name === META_NAME);
@@ -784,10 +805,9 @@ async function readFileMeta(app) {
   try {
     const text = await app.vault.cachedRead(file);
     const data = text.trim() ? JSON.parse(text) : {};
-    const entries = data && isPlainObject(data.fichiers) ? data.fichiers : {};
-    return { path: file.path, entries, error: null };
+    return Object.assign({ path: file.path, error: null }, splitMeta(app, data));
   } catch (err) {
-    return { path: file.path, entries: {}, error: err && err.message ? err.message : String(err) };
+    return { path: file.path, entries: {}, folders: {}, error: err && err.message ? err.message : String(err) };
   }
 }
 
@@ -808,13 +828,25 @@ function createEnv(app, options) {
     if (isOwn(src)) continue;
     unresolvedLinks[src] = Object.assign({}, targets);
   }
-  // Propriétés des fichiers non Markdown, lues dans « Métadonnées des fichiers.json ».
-  // Leurs liens [[...]] deviennent des liens sortants du fichier, donc des rétroliens de la cible.
+  // Propriétés des fichiers non Markdown et des dossiers, lues dans « Métadonnées des fichiers.json ».
+  // Leurs liens [[...]] deviennent des liens sortants du fichier ou du dossier, donc des rétroliens de la cible.
   const metaProps = new Map();
+  const folderProps = new Map();
   const fileMeta = opts.fileMeta && opts.fileMeta.entries ? opts.fileMeta.entries : {};
+  const folderMeta = opts.fileMeta && opts.fileMeta.folders ? opts.fileMeta.folders : {};
+  const described = [];
   for (const [path, props] of Object.entries(fileMeta)) {
     if (!path || /\.md$/i.test(path) || isOwn(path) || !isPlainObject(props)) continue;
     metaProps.set(path, cleanFrontmatter(props));
+    described.push([path, props]);
+  }
+  // Seulement les dossiers qui existent encore dans le coffre.
+  for (const [path, props] of Object.entries(folderMeta)) {
+    if (!isFolder(app, path) || !isPlainObject(props)) continue;
+    folderProps.set(path, cleanFrontmatter(props));
+    described.push([path, props]);
+  }
+  for (const [path, props] of described) {
     for (const linkpath of linksInValue(props)) {
       const dest = mc.getFirstLinkpathDest(linkpath, path);
       if (dest && !isOwn(dest.path)) {
@@ -849,6 +881,7 @@ function createEnv(app, options) {
     unresolvedLinks,
     backlinks,
     files,
+    folderProps,
     fileAt: (p) => byPath.get(p) || null,
     parse(src) {
       const key = String(src);
@@ -1074,8 +1107,24 @@ async function buildIndexData(app, options) {
     }))
     .sort((a, b) => comparePaths(a.path, b.path));
   const bases = await collectBases(app, env);
-  for (const b of bases) b.backlinks = env.backlinks.get(b.path) || [];
-  return { notes: await collectNotes(app, env), bases, otherFiles, fileCount: env.files.length, fileMeta };
+  for (const b of bases) {
+    const f = env.fileAt(b.path);
+    b.backlinks = env.backlinks.get(b.path) || [];
+    b.properties = f ? env.propsOf(f) : {};
+    b.links = Object.keys(env.resolvedLinks[b.path] || {}).filter((p) => p !== b.path).sort(comparePaths);
+    b.missingLinks = Object.keys(env.unresolvedLinks[b.path] || {}).sort(comparePaths);
+  }
+  // Dossiers décrits dans « Métadonnées des fichiers.json » (propriétés et liens sortants).
+  const folders = [...env.folderProps.entries()]
+    .map(([path, properties]) => ({
+      path,
+      name: path.split("/").pop(),
+      properties,
+      links: Object.keys(env.resolvedLinks[path] || {}).filter((p) => p !== path).sort(comparePaths),
+      missingLinks: Object.keys(env.unresolvedLinks[path] || {}).sort(comparePaths)
+    }))
+    .sort((a, b) => comparePaths(a.path, b.path));
+  return { notes: await collectNotes(app, env), bases, otherFiles, folders, fileCount: env.files.length, fileMeta };
 }
 
 // ---------------------------------------------------------------------------
@@ -1115,7 +1164,7 @@ function plainValue(v) {
 
 function buildJson(data, now) {
   const missing = new Map();
-  for (const n of data.notes.concat(data.otherFiles)) {
+  for (const n of data.notes.concat(data.otherFiles, data.bases || [], data.folders || [])) {
     for (const l of n.missingLinks || []) {
       if (!missing.has(l)) missing.set(l, []);
       missing.get(l).push(n.path);
@@ -1130,12 +1179,13 @@ function buildJson(data, now) {
   const meta = data.fileMeta;
   const out = {
     description:
-      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des autres fichiers (PDF, images…) viennent de « Métadonnées des fichiers.json » : leurs liens [[...]] comptent comme liens sortants du fichier et rétroliens de la note visée. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre. Pour chaque note : taille = poids du fichier en octets, taille_texte = nombre de caractères du texte hors propriétés et hors blocs de code vides, vide = true si ce texte est vide (la liste est aussi dans notes_vides), proprietes_remplies = noms des propriétés qui ont une valeur, resume = une ligne tirée de la propriété resume (resume_source = propriete) ou du début du texte (resume_source = texte).",
+      "Index du coffre Obsidian de Nathan, généré automatiquement par le module « Index du coffre ». Chemins depuis la racine du coffre. cree et modifie = dates de création et de dernière modification du fichier (AAAA-MM-JJ HH:MM, heure locale). Liens sortants et rétroliens résolus par Obsidian. Les propriétés des autres fichiers (PDF, images…), des Bases et des dossiers viennent de « Métadonnées des fichiers.json » : leurs liens [[...]] comptent comme liens sortants du fichier ou du dossier et rétroliens de la note visée. La liste dossiers ne contient que les dossiers qui ont des propriétés (par exemple état = Archivé pour un projet archivé) : ces propriétés valent pour le dossier et tout son contenu. Pour une vue de Base, tous_les_fichiers = true signifie qu'elle n'a aucun filtre et contient tous les fichiers du coffre. Pour chaque note : taille = poids du fichier en octets, taille_texte = nombre de caractères du texte hors propriétés et hors blocs de code vides, vide = true si ce texte est vide (la liste est aussi dans notes_vides), proprietes_remplies = noms des propriétés qui ont une valeur, resume = une ligne tirée de la propriété resume (resume_source = propriete) ou du début du texte (resume_source = texte).",
     mis_a_jour: formatDate(now)
   };
-  if (meta) out.metadonnees_fichiers = meta.error ? { chemin: meta.path, erreur: meta.error } : { chemin: meta.path, fichiers_decrits: Object.keys(meta.entries).length };
+  if (meta) out.metadonnees_fichiers = meta.error ? { chemin: meta.path, erreur: meta.error } : { chemin: meta.path, fichiers_decrits: Object.keys(meta.entries || {}).length, dossiers_decrits: Object.keys(meta.folders || {}).length };
+  const folders = data.folders || [];
   return Object.assign(out, {
-    totaux: { notes: data.notes.length, notes_vides: data.notes.filter((n) => n.empty).length, autres_fichiers: data.otherFiles.length, bases: data.bases.length },
+    totaux: { notes: data.notes.length, notes_vides: data.notes.filter((n) => n.empty).length, autres_fichiers: data.otherFiles.length, bases: data.bases.length, dossiers_decrits: folders.length },
     notes_vides: data.notes.filter((n) => n.empty).map((n) => n.path),
     notes: data.notes.map((n) => ({
       chemin: n.path,
@@ -1165,9 +1215,24 @@ function buildJson(data, now) {
       }
       return Object.assign(entry, { retroliens: f.backlinks, cree: stamp(f.ctime), modifie: stamp(f.mtime) });
     }),
+    dossiers: folders.map((f) => ({
+      chemin: f.path,
+      nom: f.name,
+      dossier: folderOf(f.path),
+      proprietes: props(f.properties),
+      liens_sortants: f.links || [],
+      liens_absents: f.missingLinks || []
+    })),
     liens_absents: [...missing.entries()].sort((a, b) => comparePaths(a[0], b[0])).map(([lien, cite]) => ({ lien, cite_dans: cite })),
     bases: data.bases.map((b) => {
-      const base = { chemin: b.path, nom: b.name, dossier: folderOf(b.path), filtres: b.filters || "", retroliens: b.backlinks || [], cree: stamp(b.ctime), modifie: stamp(b.mtime) };
+      const base = { chemin: b.path, nom: b.name, dossier: folderOf(b.path), filtres: b.filters || "" };
+      // Propriétés et liens sortants seulement pour les Bases décrites, comme pour les autres fichiers.
+      if (Object.keys(b.properties || {}).length > 0) {
+        base.proprietes = props(b.properties);
+        base.liens_sortants = b.links || [];
+        base.liens_absents = b.missingLinks || [];
+      }
+      Object.assign(base, { retroliens: b.backlinks || [], cree: stamp(b.ctime), modifie: stamp(b.mtime) });
       if (b.error) return Object.assign(base, { erreur: b.error, vues: [] });
       if (b.unsupported) return Object.assign(base, { non_calcule: b.unsupported, vues: [] });
       base.vues = b.views.map((v) => {
@@ -1233,6 +1298,11 @@ const PAGE_PROPS = [
 function propCell(v) {
   return propText(v).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, target, alias) => alias || target.split("/").pop().replace(/\.md$/i, ""));
 }
+// Statut d'une page : propriété « statut », « status » ou « état » (par exemple « Archivé » pour un projet).
+function statutOf(p) {
+  const v = p.statut !== undefined ? p.statut : p.status !== undefined ? p.status : p["état"];
+  return propText(v);
+}
 function withPageProps(row, p) {
   row.props = p || {};
   for (const c of PAGE_PROPS) row[`p:${c.prop}`] = propCell(row.props[c.prop]);
@@ -1246,7 +1316,7 @@ function buildRows(d) {
     const p = n.proprietes || {};
     rows.push(withPageProps({
       chemin: n.chemin, nom: labelOf(n.chemin), type: "Note", dossier: n.dossier || "",
-      statut: propText(p.statut !== undefined ? p.statut : p.status), tags: (n.tags || []).join(", "),
+      statut: statutOf(p), tags: (n.tags || []).join(", "),
       resume: n.vide ? `Note vide${n.resume ? ` · ${n.resume}` : ""}` : n.resume !== undefined ? n.resume : propText(p.resume !== undefined ? p.resume : p["résumé"]),
       resumeSource: n.resume_source || "", remplies: (n.proprietes_remplies || []).join(", "),
       taille: typeof n.taille === "number" ? n.taille : null, texte: typeof n.taille_texte === "number" ? n.taille_texte : null,
@@ -1257,7 +1327,7 @@ function buildRows(d) {
   for (const f of d.autres_fichiers || []) {
     const p = f.proprietes || {};
     const tags = propText(p.tags);
-    rows.push(withPageProps({ chemin: f.chemin, nom: labelOf(f.chemin), type: f.format || "Fichier", dossier: f.dossier || "", statut: propText(p.statut !== undefined ? p.statut : p.status), tags, resume: propText(p.resume !== undefined ? p.resume : p["résumé"]), remplies: Object.keys(p).join(", "), taille: typeof f.taille === "number" ? f.taille : null, texte: null, liens: f.liens_sortants || [], absents: f.liens_absents || [], retroliens: f.retroliens || [], lien: true, cree: f.cree || "", modifie: f.modifie || "" }, p));
+    rows.push(withPageProps({ chemin: f.chemin, nom: labelOf(f.chemin), type: f.format || "Fichier", dossier: f.dossier || "", statut: statutOf(p), tags, resume: propText(p.resume !== undefined ? p.resume : p["résumé"]), remplies: Object.keys(p).join(", "), taille: typeof f.taille === "number" ? f.taille : null, texte: null, liens: f.liens_sortants || [], absents: f.liens_absents || [], retroliens: f.retroliens || [], lien: true, cree: f.cree || "", modifie: f.modifie || "" }, p));
   }
   for (const b of d.bases || []) {
     let resume;
@@ -1268,7 +1338,15 @@ function buildRows(d) {
       return `${v.nom || "Vue"} (${VIEW_TYPES[v.affichage] || v.affichage || "?"}) : ${n}`;
     }).join(" · ");
     if (b.filtres) resume = `Filtres : ${b.filtres} · ${resume}`;
-    rows.push({ chemin: b.chemin, nom: b.nom, type: "Base", dossier: folderOf(b.chemin), statut: "", tags: "", resume, remplies: "", taille: typeof b.taille === "number" ? b.taille : null, texte: null, liens: [], absents: [], retroliens: b.retroliens || [], lien: true, cree: b.cree || "", modifie: b.modifie || "" });
+    const bp = b.proprietes || {};
+    const own = propText(bp.resume !== undefined ? bp.resume : bp["résumé"]);
+    if (own.trim()) resume = `${own} · ${resume}`;
+    rows.push(withPageProps({ chemin: b.chemin, nom: b.nom, type: "Base", dossier: folderOf(b.chemin), statut: statutOf(bp), tags: propText(bp.tags), resume, remplies: Object.keys(bp).filter((k) => !isEmptyValue(bp[k])).join(", "), taille: typeof b.taille === "number" ? b.taille : null, texte: null, liens: b.liens_sortants || [], absents: b.liens_absents || [], retroliens: b.retroliens || [], lien: true, cree: b.cree || "", modifie: b.modifie || "" }, bp));
+  }
+  // Dossiers décrits : leur « note d'état » (propriétés tenues par le module, sans vrai fichier).
+  for (const f of d.dossiers || []) {
+    const p = f.proprietes || {};
+    rows.push(withPageProps({ chemin: f.chemin, nom: f.nom || labelOf(f.chemin), type: "Dossier", dossier: f.dossier || "", statut: statutOf(p), tags: propText(p.tags), resume: propText(p.resume !== undefined ? p.resume : p["résumé"]), remplies: Object.keys(p).filter((k) => !isEmptyValue(p[k])).join(", "), taille: null, texte: null, liens: f.liens_sortants || [], absents: f.liens_absents || [], retroliens: [], lien: false, estDossier: true, cree: "", modifie: "" }, p));
   }
   for (const m of d.liens_absents || []) {
     rows.push({ chemin: null, nom: m.lien, type: "Lien absent", dossier: "", statut: "", tags: "", resume: "Page citée mais pas encore créée", remplies: "", taille: null, texte: null, liens: [], absents: [], retroliens: m.cite_dans || [], lien: false, cree: "", modifie: "" });
@@ -1328,7 +1406,7 @@ function sortValue(row, key) {
 const TYPE_ICONS = {
   "Note": "file-text", "Base": "database", "Canvas": "layout-dashboard", "Google Doc": "file-type", "Google Sheet": "table",
   "Google Slides": "presentation", "Google Form": "list-checks", "Google Drawing": "pencil", "PDF": "file", "Image": "image",
-  "Vidéo": "film", "Audio": "music", "Lien web": "link", "Lien absent": "file-question"
+  "Vidéo": "film", "Audio": "music", "Lien web": "link", "Lien absent": "file-question", "Dossier": "folder"
 };
 const GROUPS = [
   { key: "", label: "Aucun" },
@@ -1405,7 +1483,9 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     a.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.app.workspace.openLinkText(path, this.sourcePath, obsidian.Keymap.isModEvent(e));
+      // Un dossier n'a pas de page : on montre sa note d'état dans le panneau des propriétés.
+      if (isFolder(this.app, path)) this.plugin.revealMetaPanel(true, this.app.vault.getAbstractFileByPath(path));
+      else this.app.workspace.openLinkText(path, this.sourcePath, obsidian.Keymap.isModEvent(e));
     });
     return a;
   }
@@ -1729,6 +1809,11 @@ class IndexRender extends obsidian.MarkdownRenderChild {
   openItem(r, e) {
     const target = r.chemin || r.nom;
     if (!target) return;
+    if (r.estDossier) {
+      const folder = this.app.vault.getAbstractFileByPath(target);
+      if (folder instanceof obsidian.TFolder) this.plugin.revealMetaPanel(true, folder);
+      return;
+    }
     this.app.workspace.openLinkText(target, this.sourcePath, obsidian.Keymap.isModEvent(e));
   }
   toggleOpen(r) {
@@ -1993,7 +2078,8 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     else this.openItem(r, e);
   }
   checkbox(parent, r, el) {
-    if (!r.chemin) {
+    // Les dossiers ne se sélectionnent pas : les actions de « Sélection multiple » visent des fichiers.
+    if (!r.chemin || r.estDossier) {
       parent.createSpan({ cls: "index-coffre-check-empty" });
       return null;
     }
@@ -2004,7 +2090,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     return box;
   }
   toggleSelect(r, el, on) {
-    if (!r.chemin) return;
+    if (!r.chemin || r.estDossier) return;
     const sel = this.plugin.selection;
     const want = on === undefined ? !sel.includes(r.chemin) : on;
     this.plugin.selection = want ? (sel.includes(r.chemin) ? sel : sel.concat(r.chemin)) : sel.filter((p) => p !== r.chemin);
@@ -2016,7 +2102,7 @@ class IndexRender extends obsidian.MarkdownRenderChild {
     this.updateSelBar();
   }
   selectVisible(on) {
-    const paths = this.filtered().filter((r) => r.chemin).map((r) => r.chemin);
+    const paths = this.filtered().filter((r) => r.chemin && !r.estDossier).map((r) => r.chemin);
     const sel = this.plugin.selection;
     this.plugin.selection = on ? sel.concat(paths.filter((p) => !sel.includes(p))) : sel.filter((p) => !paths.includes(p));
     this.renderTable();
@@ -2208,14 +2294,15 @@ class IndexRender extends obsidian.MarkdownRenderChild {
 }
 
 // ---------------------------------------------------------------------------
-// Panneau « Propriétés du fichier » : propriétés et liaisons des PDF, images…
-// Les choix sont écrits dans « Métadonnées des fichiers.json ».
+// Panneau « Propriétés du fichier » : propriétés et liaisons des PDF, images… et des dossiers.
+// Les choix sont écrits dans « Métadonnées des fichiers.json ». Pour un dossier, c'est sa « note d'état » :
+// elle s'affiche comme une page, mais n'existe que dans ce fichier.
 // ---------------------------------------------------------------------------
 
 const META_VIEW = "index-coffre-proprietes-fichier";
 const META_DEFAULT_PATH = `3 Ressources/${META_NAME}`;
 const META_DESCRIPTION =
-  "Propriétés des fichiers qui ne sont pas des notes Markdown (PDF, images...). Même structure que les propriétés des notes. Clé = chemin du fichier depuis la racine du coffre. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers.";
+  "Propriétés des fichiers qui ne sont pas des notes Markdown (PDF, images...) et des dossiers. Même structure que les propriétés des notes. Dans « fichiers », clé = chemin du fichier depuis la racine du coffre. Dans « dossiers », clé = chemin du dossier, et les propriétés valent pour le dossier et tout son contenu. À lire par le module « Index du coffre » pour ajouter ces propriétés et liens aux entrées des fichiers et des dossiers.";
 const DOMAINS_ROOT = "2 Domaines";
 // Mêmes champs que le modèle « Ressource » des notes. Les champs « domaine » relient des pages de 2 Domaines/<dossier>.
 const META_FIELDS = [
@@ -2229,13 +2316,27 @@ const META_FIELDS = [
   { prop: "personnes", label: "Personnes", kind: "domaine", dossier: "Personne" }
 ];
 
-// Fichier qui peut recevoir des propriétés : tout sauf les notes, les Bases, les canvas et les fichiers de l'index.
+// Champs d'un dossier : son état (par exemple « Archivé » pour un ancien projet) et un résumé.
+const FOLDER_FIELDS = [
+  { prop: "état", label: "État", kind: "choix" },
+  { prop: "resume", label: "Résumé", kind: "texte" }
+];
+
+// Fichier qui peut recevoir des propriétés : tout type de fichier sauf les notes (qui ont leur frontmatter)
+// et les fichiers du module lui-même.
 function describable(file) {
-  return file instanceof obsidian.TFile && !["md", "base", "canvas"].includes(file.extension) && file.path !== JSON_PATH && file.name !== META_NAME;
+  return file instanceof obsidian.TFile && file.extension !== "md" && file.path !== JSON_PATH && file.name !== META_NAME;
 }
-function emptyEntry() {
+// Dossier qui peut recevoir une note d'état : tous sauf la racine du coffre.
+function describableFolder(folder) {
+  return folder instanceof obsidian.TFolder && !!folder.path && folder.path !== "/";
+}
+function fieldsOf(target) {
+  return target instanceof obsidian.TFolder ? FOLDER_FIELDS : META_FIELDS;
+}
+function emptyEntry(fields) {
   const e = {};
-  for (const f of META_FIELDS) e[f.prop] = f.kind === "domaine" ? [] : null;
+  for (const f of fields || META_FIELDS) e[f.prop] = f.kind === "domaine" ? [] : null;
   return e;
 }
 function nameKey(s) {
@@ -2254,7 +2355,7 @@ class FileMetaView extends obsidian.ItemView {
     return META_VIEW;
   }
   getDisplayText() {
-    return "Propriétés du fichier";
+    return this.file instanceof obsidian.TFolder ? "Propriétés du dossier" : "Propriétés du fichier";
   }
   getIcon() {
     return "tag";
@@ -2303,6 +2404,12 @@ class FileMetaView extends obsidian.ItemView {
     if (file === this.file && this.contentEl.childElementCount > 0) return;
     this.file = file;
     this.focusProp = null;
+    // Titre de l'onglet : « Propriétés du dossier » ou « Propriétés du fichier ».
+    if (this.leaf && typeof this.leaf.updateHeader === "function") {
+      try {
+        this.leaf.updateHeader();
+      } catch (err) {}
+    }
     this.render();
   }
   editing() {
@@ -2319,13 +2426,16 @@ class FileMetaView extends obsidian.ItemView {
     return span;
   }
   openTarget(target, e) {
+    // Un dossier s'affiche dans ce même panneau (sa note d'état).
+    const folder = this.app.vault.getAbstractFileByPath(target);
+    if (describableFolder(folder)) return this.show(folder);
     this.app.workspace.openLinkText(target, this.file ? this.file.path : "", e ? obsidian.Keymap.isModEvent(e) : false);
   }
   async saveProp(prop, value) {
     const file = this.file;
     if (!file) return;
     try {
-      await this.plugin.setFileProp(file.path, prop, value);
+      await this.plugin.setMetaProp(file, prop, value);
     } catch (err) {
       new obsidian.Notice(`Impossible d'enregistrer « ${prop} » : ${err && err.message ? err.message : err}`);
     }
@@ -2339,50 +2449,54 @@ class FileMetaView extends obsidian.ItemView {
     const token = ++this.renderToken;
     this.pending = false;
     const file = this.file;
-    const entries = file ? await this.plugin.readMetaEntries() : {};
+    const data = file ? await this.plugin.readMetaData() : { entries: {}, folders: {} };
     if (token !== this.renderToken) return;
     const el = this.contentEl;
     el.empty();
     if (!file) {
-      el.createDiv({ cls: "index-coffre-fiche-vide", text: "Ouvrez un PDF ou une image pour renseigner ses propriétés et ses liaisons." });
+      this.renderEmpty(el);
       return;
     }
+    const isDir = file instanceof obsidian.TFolder;
     const head = el.createDiv({ cls: "index-coffre-fiche-titre" });
-    this.addIconEl(head, TYPE_ICONS[formatOf(file.extension)] || "file");
+    this.addIconEl(head, isDir ? "folder" : TYPE_ICONS[formatOf(file.extension)] || "file");
     head.createSpan({ text: file.name });
-    el.createDiv({ cls: "index-coffre-fiche-dossier", text: folderLabel(folderOf(file.path)) });
-    if (entries === null) {
+    el.createDiv({ cls: "index-coffre-fiche-dossier", text: isDir ? `Dossier · ${folderLabel(folderOf(file.path))}` : folderLabel(folderOf(file.path)) });
+    if (data === null) {
       el.createDiv({ cls: "index-coffre-fiche-vide", text: `« ${META_NAME} » est illisible. Corrigez-le avant de modifier les propriétés.` });
       return;
     }
-    const entry = Object.assign(emptyEntry(), isPlainObject(entries[file.path]) ? entries[file.path] : {});
+    const fields = fieldsOf(file);
+    const stored = isDir ? data.folders[file.path] : data.entries[file.path];
+    const entry = Object.assign(emptyEntry(fields), isPlainObject(stored) ? stored : {});
     const grid = el.createDiv({ cls: "index-coffre-fiche-props" });
     const row = (label) => {
       grid.createDiv({ cls: "index-coffre-prop-key", text: label });
       return grid.createDiv({ cls: "index-coffre-prop-value" });
     };
-    for (const field of META_FIELDS) {
+    for (const field of fields) {
       const cell = row(field.label);
       if (field.kind === "texte") this.textField(cell, field, entry[field.prop]);
       else if (field.kind === "date") this.dateField(cell, field, entry[field.prop]);
+      else if (field.kind === "choix") this.choiceField(cell, field, entry[field.prop], data);
       else this.domainField(cell, field, entry[field.prop]);
     }
     // Propriétés ajoutées à la main dans le fichier JSON (par exemple statut ou tags).
     for (const key of Object.keys(entry)) {
-      if (META_FIELDS.some((f) => f.prop === key)) continue;
+      if (fields.some((f) => f.prop === key)) continue;
       const cell = row(key);
       this.textField(cell, { prop: key }, entry[key], true);
     }
     this.addField(el);
 
     // Liaisons : liens sortants (venus des propriétés) et rétroliens (notes et fichiers qui pointent ici).
+    // Un dossier n'a pas de rétroliens : Obsidian ne permet pas de lier un dossier.
     const mc = this.app.metadataCache;
     const out = [];
     for (const lp of linksInValue(entry)) {
       const dest = mc.getFirstLinkpathDest(lp, file.path);
       out.push({ target: dest ? dest.path : lp, label: dest ? labelOf(dest.path) : lp.split("/").pop(), missing: !dest });
     }
-    const back = this.plugin.backlinksOf(file.path, entries);
     const rel = el.createDiv({ cls: "index-coffre-fiche-liaisons" });
     rel.createDiv({ cls: "index-coffre-fiche-section", text: "Liaisons" });
     const relGrid = rel.createDiv({ cls: "index-coffre-fiche-props" });
@@ -2390,15 +2504,31 @@ class FileMetaView extends obsidian.ItemView {
     const outCell = relGrid.createDiv({ cls: "index-coffre-prop-value index-coffre-fiche-liens" });
     if (!out.length) outCell.createSpan({ cls: "index-coffre-fiche-aucun", text: "Aucun" });
     out.forEach((l) => this.linkChip(outCell, l.target, l.label, l.missing));
-    relGrid.createDiv({ cls: "index-coffre-prop-key", text: "Rétroliens" });
-    const backCell = relGrid.createDiv({ cls: "index-coffre-prop-value index-coffre-fiche-liens" });
-    if (!back.length) backCell.createSpan({ cls: "index-coffre-fiche-aucun", text: "Aucun" });
-    back.forEach((p) => this.linkChip(backCell, p, labelOf(p), false));
+    if (!isDir) {
+      const back = this.plugin.backlinksOf(file.path, data);
+      relGrid.createDiv({ cls: "index-coffre-prop-key", text: "Rétroliens" });
+      const backCell = relGrid.createDiv({ cls: "index-coffre-prop-value index-coffre-fiche-liens" });
+      if (!back.length) backCell.createSpan({ cls: "index-coffre-fiche-aucun", text: "Aucun" });
+      back.forEach((p) => this.linkChip(backCell, p, labelOf(p), false));
+    }
 
     if (this.focusProp) {
       const input = el.querySelector(`[data-prop="${CSS.escape(this.focusProp)}"]`);
       this.focusProp = null;
       if (input) input.focus();
+    }
+  }
+  // Rien d'affiché : rappel de l'usage, et accès direct au dossier de la note ouverte.
+  renderEmpty(el) {
+    const box = el.createDiv({ cls: "index-coffre-fiche-vide" });
+    box.createDiv({ text: "Ouvrez un fichier qui n'est pas une note (PDF, image…) pour renseigner ses propriétés et ses liaisons. Pour un dossier, choisissez « Propriétés et liaisons » dans son menu." });
+    const active = this.app.workspace.getActiveFile();
+    const parent = active ? active.parent : null;
+    if (describableFolder(parent)) {
+      const b = box.createEl("button", { cls: "index-coffre-fiche-bouton-dossier" });
+      this.addIconEl(b, "folder");
+      b.createSpan({ text: `Propriétés du dossier « ${parent.name} »` });
+      b.addEventListener("click", () => this.show(parent));
     }
   }
   linkChip(parent, target, label, missing) {
@@ -2447,6 +2577,36 @@ class FileMetaView extends obsidian.ItemView {
     today.addEventListener("click", () => {
       const d = new Date();
       this.saveProp(field.prop, `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`);
+    });
+  }
+  // Valeur unique avec suggestions (valeurs déjà utilisées), par exemple l'état d'un dossier.
+  choiceField(cell, field, value, data) {
+    const text = fmText(value);
+    const options = this.plugin.knownValues(field.prop, data);
+    const listId = `index-coffre-choix-${Math.random().toString(36).slice(2)}`;
+    const dl = cell.createEl("datalist", { attr: { id: listId } });
+    options.forEach((o) => dl.createEl("option", { value: o }));
+    const input = cell.createEl("input", { type: "text", cls: "index-coffre-input", attr: { list: listId, placeholder: "Vide", enterkeyhint: "done" } });
+    input.value = text;
+    input.setAttr("data-prop", field.prop);
+    let done = text;
+    const commit = () => {
+      const v = input.value.trim();
+      if (v === done) return;
+      done = v;
+      this.saveProp(field.prop, v === "" ? null : v);
+    };
+    input.addEventListener("blur", commit);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        input.blur();
+      }
+    });
+    // Choix dans la liste des suggestions.
+    input.addEventListener("input", (e) => {
+      if (e.inputType && e.inputType !== "insertReplacementText") return;
+      if (options.includes(input.value)) commit();
     });
   }
   domainField(cell, field, value) {
@@ -2567,15 +2727,28 @@ class VaultIndexPlugin extends obsidian.Plugin {
         new obsidian.Notice(this.panneauAuto[DEVICE] ? "Le panneau des propriétés s'ouvrira sur les PDF et images." : "Le panneau des propriétés ne s'ouvrira plus tout seul.");
       }
     });
+    this.addCommand({
+      id: "proprietes-dossier",
+      name: "Afficher les propriétés du dossier de la note ouverte",
+      callback: () => {
+        const active = this.app.workspace.getActiveFile();
+        const folder = active ? active.parent : null;
+        if (!describableFolder(folder)) {
+          new obsidian.Notice("Ouvrez d'abord une note rangée dans un dossier.");
+          return;
+        }
+        this.revealMetaPanel(true, folder);
+      }
+    });
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
-        if (!describable(file)) return;
+        if (!describable(file) && !describableFolder(file)) return;
         menu.addItem((it) =>
           it
             .setTitle("Propriétés et liaisons")
             .setIcon("tag")
             .onClick(() => {
-              this.lastDescribable = file;
+              if (describable(file)) this.lastDescribable = file;
               this.revealMetaPanel(true, file);
             })
         );
@@ -2592,10 +2765,11 @@ class VaultIndexPlugin extends obsidian.Plugin {
       }
       this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => this.onLeafChange(leaf)));
       this.registerEvent(this.app.workspace.on("file-open", () => this.onLeafChange(this.app.workspace.activeLeaf)));
-      // Un fichier décrit qui change de nom ou de dossier garde ses propriétés.
+      // Un fichier ou un dossier décrit qui change de nom ou de place garde ses propriétés.
       this.registerEvent(
         vault.on("rename", (file, oldPath) => {
           if (file instanceof obsidian.TFile && describable(file)) this.moveFileMeta(oldPath, file.path).catch((err) => console.error(LOG, err));
+          else if (describableFolder(file)) this.moveFolderMeta(oldPath, file.path).catch((err) => console.error(LOG, err));
         })
       );
       this.registerEvent(mc.on("changed", (file) => this.onFileEvent(file && file.path)));
@@ -2668,26 +2842,32 @@ class VaultIndexPlugin extends obsidian.Plugin {
     return candidates[0] || null;
   }
 
-  // Entrées du fichier de métadonnées, {} s'il n'existe pas, null s'il est illisible.
-  async readMetaEntries() {
+  // Contenu du fichier de métadonnées : { entries (fichiers), folders (dossiers) },
+  // vide s'il n'existe pas, null s'il est illisible.
+  async readMetaData() {
     const file = this.metaFile();
-    if (!file) return {};
+    if (!file) return { entries: {}, folders: {} };
     try {
       const text = await this.app.vault.read(file);
-      const data = text.trim() ? JSON.parse(text) : {};
-      return data && isPlainObject(data.fichiers) ? data.fichiers : {};
+      return splitMeta(this.app, text.trim() ? JSON.parse(text) : {});
     } catch (err) {
       return null;
     }
   }
 
-  // Modifie les entrées : change(fichiers) renvoie false si rien n'a changé.
+  // Entrées des fichiers seulement (compatibilité).
+  async readMetaEntries() {
+    const data = await this.readMetaData();
+    return data ? data.entries : null;
+  }
+
+  // Modifie le fichier : change(data) reçoit data.fichiers et data.dossiers, et renvoie false si rien n'a changé.
   async editFileMeta(change) {
     const vault = this.app.vault;
     const file = this.metaFile();
     if (!file) {
-      const data = { description: META_DESCRIPTION, fichiers: {} };
-      if (change(data.fichiers) === false) return;
+      const data = { description: META_DESCRIPTION, fichiers: {}, dossiers: {} };
+      if (change(data) === false) return;
       const folder = vault.getAbstractFileByPath(folderOf(META_DEFAULT_PATH));
       await vault.create(folder instanceof obsidian.TFolder ? META_DEFAULT_PATH : META_NAME, jsonText(data));
       return;
@@ -2695,40 +2875,82 @@ class VaultIndexPlugin extends obsidian.Plugin {
     await vault.process(file, (text) => {
       const data = text.trim() ? JSON.parse(text) : { description: META_DESCRIPTION };
       if (!isPlainObject(data.fichiers)) data.fichiers = {};
-      if (change(data.fichiers) === false) return text;
+      if (!isPlainObject(data.dossiers)) data.dossiers = {};
+      if (change(data) === false) return text;
       return jsonText(data);
+    });
+  }
+
+  // Propriété d'un fichier (dans « fichiers ») ou d'un dossier (dans « dossiers »). value undefined = supprimer.
+  setMetaProp(target, prop, value) {
+    const isDir = target instanceof obsidian.TFolder;
+    const path = target.path;
+    return this.editFileMeta((data) => {
+      const section = isDir ? data.dossiers : data.fichiers;
+      let entry = isPlainObject(section[path]) ? section[path] : null;
+      // Dossier rangé par erreur dans « fichiers » : son entrée passe dans « dossiers ».
+      if (isDir && !entry && isPlainObject(data.fichiers[path])) entry = data.fichiers[path];
+      if (isDir) delete data.fichiers[path];
+      if (!entry) entry = emptyEntry(fieldsOf(target));
+      if (value === undefined) delete entry[prop];
+      else entry[prop] = value;
+      section[path] = entry;
     });
   }
 
   // value undefined = supprimer la propriété.
   setFileProp(path, prop, value) {
-    return this.editFileMeta((fichiers) => {
-      const entry = isPlainObject(fichiers[path]) ? fichiers[path] : emptyEntry();
+    return this.editFileMeta((data) => {
+      const entry = isPlainObject(data.fichiers[path]) ? data.fichiers[path] : emptyEntry();
       if (value === undefined) delete entry[prop];
       else entry[prop] = value;
-      fichiers[path] = entry;
+      data.fichiers[path] = entry;
     });
   }
 
   async moveFileMeta(oldPath, newPath) {
-    const entries = await this.readMetaEntries();
-    if (!entries || !Object.prototype.hasOwnProperty.call(entries, oldPath)) return;
-    await this.editFileMeta((fichiers) => {
-      if (!Object.prototype.hasOwnProperty.call(fichiers, oldPath)) return false;
-      fichiers[newPath] = fichiers[oldPath];
-      delete fichiers[oldPath];
+    const data = await this.readMetaData();
+    if (!data || !Object.prototype.hasOwnProperty.call(data.entries, oldPath)) return;
+    await this.editFileMeta((d) => {
+      if (!Object.prototype.hasOwnProperty.call(d.fichiers, oldPath)) return false;
+      d.fichiers[newPath] = d.fichiers[oldPath];
+      delete d.fichiers[oldPath];
     });
   }
 
-  // Notes et fichiers décrits qui pointent vers ce fichier.
-  backlinksOf(path, entries) {
+  // Dossier renommé ou déplacé : sa note d'état, ses sous-dossiers et les fichiers décrits qu'il contient suivent.
+  async moveFolderMeta(oldPath, newPath) {
+    const prefix = `${oldPath}/`;
+    const moved = (p) => (p === oldPath ? newPath : p.startsWith(prefix) ? newPath + p.slice(oldPath.length) : null);
+    const data = await this.readMetaData();
+    if (!data) return;
+    const all = Object.keys(data.entries).concat(Object.keys(data.folders));
+    if (!all.some((p) => moved(p) !== null)) return;
+    await this.editFileMeta((d) => {
+      let changed = false;
+      for (const section of [d.fichiers, d.dossiers]) {
+        for (const p of Object.keys(section)) {
+          const np = moved(p);
+          if (np === null || np === p) continue;
+          section[np] = section[p];
+          delete section[p];
+          changed = true;
+        }
+      }
+      if (!changed) return false;
+    });
+  }
+
+  // Notes, fichiers et dossiers décrits qui pointent vers ce fichier.
+  backlinksOf(path, data) {
     const mc = this.app.metadataCache;
     const out = new Set();
     for (const [src, targets] of Object.entries(mc.resolvedLinks || {})) {
       if (src === path || src === JSON_PATH || src === INDEX_PATH) continue;
       if (targets && targets[path]) out.add(src);
     }
-    for (const [src, props] of Object.entries(entries || {})) {
+    const described = data ? Object.entries(data.entries || {}).concat(Object.entries(data.folders || {})) : [];
+    for (const [src, props] of described) {
       if (src === path) continue;
       for (const lp of linksInValue(props)) {
         const dest = mc.getFirstLinkpathDest(lp, src);
@@ -2736,6 +2958,17 @@ class VaultIndexPlugin extends obsidian.Plugin {
       }
     }
     return [...out].sort(comparePaths);
+  }
+
+  // Valeurs déjà données à une propriété (par exemple « état ») dans les dossiers et fichiers décrits.
+  knownValues(prop, data) {
+    const out = new Set();
+    const described = data ? Object.values(data.folders || {}).concat(Object.values(data.entries || {})) : [];
+    for (const props of described) {
+      const v = isPlainObject(props) ? props[prop] : undefined;
+      if (typeof v === "string" && v.trim()) out.add(v.trim());
+    }
+    return [...out].sort((a, b) => comparePaths(nameKey(a), nameKey(b)));
   }
 
   domainPages(dossier) {

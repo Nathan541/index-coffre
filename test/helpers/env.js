@@ -128,6 +128,8 @@ class FakeVault extends Events {
   constructor() {
     super();
     this.files = new Map();
+    // Dossiers déclarés par les tests (propriétés des dossiers, 0.16.0).
+    this.folders = new Map();
     this.contents = new Map();
     this.meta = new Map();
     this.writes = [];
@@ -140,7 +142,7 @@ class FakeVault extends Events {
     return this.getFiles().filter((f) => f.extension === "md");
   }
   getAbstractFileByPath(p) {
-    return this.files.get(p) || null;
+    return this.files.get(p) || this.folders.get(p) || null;
   }
   async read(file) {
     return this.contents.get(file.path) || "";
@@ -161,6 +163,12 @@ class FakeVault extends Events {
     this.contents.set(file.path, content);
     this.writes.push({ op: "modify", path: file.path });
     this.trigger("modify", file);
+  }
+  async process(file, fn) {
+    const before = this.contents.get(file.path) || "";
+    const after = fn(before);
+    if (after !== before) await this.modify(file, after);
+    return after;
   }
 }
 
@@ -261,6 +269,14 @@ function createApp() {
     vault.contents.set(p, content || "");
     app.reindex();
     return f;
+  };
+  app.addFolder = (p) => {
+    const parts = p.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const sub = parts.slice(0, i).join("/");
+      if (!vault.folders.has(sub)) vault.folders.set(sub, new TFolder(sub));
+    }
+    return vault.folders.get(p);
   };
   app.addBase = (p, yamlText, config) => {
     yamlRegistry.set(yamlText, config);
