@@ -11,7 +11,7 @@ Les valeurs sont écrites en code (entre accents graves). Obsidian n'y voit ni l
 
 ## Métadonnées des fichiers et des dossiers
 
-Les PDF, images, canvas, Bases et autres fichiers non Markdown n'ont pas de frontmatter, et les dossiers non plus. Leurs propriétés se décrivent dans un fichier `Métadonnées des fichiers.json` (dans « 3 Ressources » de préférence, sinon le plus proche de la racine du coffre, et créé dans « 3 Ressources » s'il n'existe pas), de la forme :
+Les PDF, images, canvas, Bases et autres fichiers non Markdown n'ont pas de frontmatter, et les dossiers non plus. Leurs propriétés se décrivent dans un fichier `Métadonnées des fichiers.json` (dans « Ressources » de préférence, sinon le plus proche de la racine du coffre, et créé dans « Ressources » s'il n'existe pas), de la forme :
 
 ```json
 {
@@ -22,7 +22,7 @@ Les PDF, images, canvas, Bases et autres fichiers non Markdown n'ont pas de fron
 
 Les propriétés d'un dossier forment sa « note d'état » : elles s'affichent comme celles d'une page, mais aucun fichier n'est créé dans le dossier. Exemple : `"1 Projets/Projet A": { "état": "Archivé" }`. Elles valent pour le dossier et tout son contenu.
 
-Ces propriétés sont ajoutées à l'index pour chaque fichier décrit, et dans la liste `dossiers` pour chaque dossier décrit. Les liens `[[...]]` qu'elles contiennent comptent comme liens sortants du fichier, et donc comme rétroliens des notes visées. Dans le tableau, ces propriétés sont en lecture seule : elles se modifient avec le panneau « Propriétés et rétroliens » (voir plus bas) ou directement dans le fichier JSON.
+Ces propriétés sont ajoutées à l'index pour chaque fichier décrit, et dans la liste `dossiers`, qui contient tous les dossiers du coffre. Les liens `[[...]]` qu'elles contiennent comptent comme liens sortants du fichier, et donc comme rétroliens des notes visées. Dans le tableau, ces propriétés sont en lecture seule : elles se modifient avec le panneau « Propriétés et rétroliens » (voir plus bas) ou directement dans le fichier JSON.
 
 ## Propriétés des notes dans le JSON
 
@@ -48,7 +48,9 @@ Chaque commande demande une confirmation, puis écrit un rapport chiffré dans �
 - Si le JSON est vide, illisible ou absent alors que des propriétés sont connues, rien n'est écrit et les dernières valeurs connues restent affichées.
 - La commande refuse de démarrer si un module qui lit les propriétés est trop ancien (Liaisons réciproques avant 0.2.0, Propriétés de domaine avant 0.2.0, Sélection multiple avant 0.4.0, Graphe du coffre avant 0.16.0).
 
-Les autres modules lisent et écrivent par `app.plugins.plugins["index-coffre"].api` (`dansJson`, `dansLeJson`, `lire`, `modifier`, `creer`, `copier`, `rediriger`) et suivent l'événement `index-coffre:proprietes`.
+Les dossiers à la racine du coffre (`Domaines`, `Ressources`, `Inbox`…) sont reconnus quel que soit le numéro placé devant leur nom : « 2 Domaines » et « 02 Domaines » sont le même dossier. Cela vaut aussi pour `notes_exclues`.
+
+Les autres modules lisent et écrivent par `app.plugins.plugins["index-coffre"].api` (`dansJson`, `dansLeJson`, `lire`, `modifier`, `creer`, `copier`, `rediriger`), affichent un dossier ou un fichier dans le panneau avec `montrer(chemin)` et suivent l'événement `index-coffre:proprietes`.
 
 Le dossier `modeles` contient les modèles Templater adaptés. `Ressource.md` fonctionne dans les deux cas.
 
@@ -63,7 +65,7 @@ Sur ordinateur, le module vérifie les archives une minute après l'ouverture, p
 - si plusieurs notes ont le même texte, la plus récemment modifiée reste active et les autres sont archivées ;
 - un dossier est archivé quand tout son contenu l'est.
 
-Ne sont jamais archivés automatiquement : « 00 Boîte de réception », « 2 Domaines » (sauf les pages de catégorie vides et reliées à rien), les dossiers de `notes_exclues`, les fichiers JSON et l'index.
+Ne sont jamais archivés automatiquement : « Inbox » (ou « Boîte de réception »), « Domaines » (sauf les pages de catégorie vides et reliées à rien), les dossiers de `notes_exclues`, les fichiers JSON et l'index.
 
 Une archive automatique est retirée dès que le fichier est modifié, ou que son motif disparaît (page de catégorie reliée de nouveau, note d'origine d'un doublon supprimée). Une archive faite à la main n'est jamais retirée toute seule. Un élément désarchivé à la main n'est plus jamais archivé tout seul, et pour un dossier cela vaut pour tout son contenu.
 
@@ -81,15 +83,16 @@ Les autres modules lisent `app.plugins.plugins["index-coffre"].api.archives` (`a
 
 ## Panneau « Propriétés et rétroliens »
 
-Les notes et tous les autres fichiers (PDF, images, canvas, Bases…) partagent un même panneau de propriétés, avec ces champs : État (et un bouton pour archiver ou désarchiver), Résumé, Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes. Les choix faits dans le panneau sont écrits dans `Métadonnées des fichiers.json`. Pour une note, ils sont écrits dans son en-tête tant que la commande de déplacement n'a pas été lancée.
+Les notes, tous les autres fichiers (PDF, images, canvas, Bases…) et les dossiers partagent un même panneau de propriétés, avec ces champs : État (et un bouton pour archiver ou désarchiver), Résumé, Créé le, Format, Sujet, Méthode, Aréa, Casquette et Personnes. Les choix faits dans le panneau sont écrits dans `Métadonnées des fichiers.json`. Pour une note, ils sont écrits dans son en-tête tant que la commande de déplacement n'a pas été lancée.
 
-Les dossiers utilisent le même panneau, avec les champs État (avec les valeurs déjà utilisées en suggestion) et Résumé. Pour l'ouvrir, choisir « Propriétés et rétroliens » dans le menu du dossier, la commande « Afficher les propriétés du dossier de la note ouverte », ou le bouton du panneau vide. Un dossier renommé ou déplacé garde sa note d'état, ainsi que les propriétés des fichiers qu'il contient.
+Un clic sur un dossier dans l'explorateur affiche ses propriétés. La flèche qui déplie le dossier garde son seul rôle. Le menu du dossier et la commande « Afficher les propriétés du dossier de la note ouverte » l'affichent aussi. Un dossier renommé ou déplacé garde sa note d'état, ainsi que les propriétés des fichiers qu'il contient.
 
-- Pour les champs Format, Sujet, Méthode, Aréa, Casquette et Personnes, le panneau propose les pages qui existent déjà dans le dossier correspondant de `2 Domaines` (par exemple `2 Domaines/Personne`). Un nom qui n'existe pas encore crée la nouvelle page à cet endroit.
+- Un clic dans un champ propose les valeurs déjà utilisées dans le coffre, et la saisie les filtre sans tenir compte des accents ni des majuscules. Les plus utilisées viennent en premier.
+- Pour les champs Format, Sujet, Méthode, Aréa, Casquette et Personnes, ces valeurs sont les pages du dossier correspondant de `Domaines` (par exemple `Domaines/Personne`). « Créer « … » » ajoute une nouvelle page à cet endroit.
 - Le panneau montre aussi les liens sortants du fichier et ses rétroliens (les notes qui pointent vers lui).
 - Un fichier renommé ou déplacé garde ses propriétés.
 
-Pour l'ouvrir, utiliser la commande « Index du coffre : Afficher les propriétés et rétroliens », ou « Propriétés et rétroliens » dans le menu du fichier (clic droit sur ordinateur, « ⋯ » puis « Propriétés et rétroliens » sur iPhone). Sur ordinateur, le panneau s'ouvre aussi tout seul à l'ouverture d'un fichier qui n'est pas une note. La commande « Ouvrir automatiquement le panneau des propriétés… » active ou désactive ce comportement, appareil par appareil.
+Pour l'ouvrir, utiliser la commande « Index du coffre : Afficher les propriétés et rétroliens », ou « Propriétés et rétroliens » dans le menu du fichier (clic droit sur ordinateur, « ⋯ » puis « Propriétés et rétroliens » sur iPhone). Sur ordinateur, le panneau s'ouvre aussi tout seul à l'ouverture d'un fichier qui n'est pas une note et au clic sur un dossier. La commande « Ouvrir automatiquement le panneau des propriétés… » active ou désactive ce comportement, appareil par appareil.
 
 ## Propriétés des pages en colonnes
 

@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { internals: I, createApp, loadPlugin } = require("./helpers/env");
 
-const META = I.META_DEFAULT_PATH;
+const META = `3 Ressources/${I.META_NAME}`;
 const DAY = 24 * 3600 * 1000;
 const ago = (days) => Date.now() - days * DAY;
 const OLD = { ctime: ago(300), mtime: ago(90), size: 5 };
@@ -25,11 +25,6 @@ async function vault(files, meta) {
   }
   app.addFolder("3 Ressources");
   app.addFile(META, JSON.stringify(Object.assign({ proprietes_des_notes: "json", notes_exclues: ["3 Ressources/Modèles", "3 Ressources/Mémoire"], fichiers: { "témoin.pdf": { resume: "x" } }, dossiers: {} }, meta)));
-  app.vault.getAllLoadedFiles = () => {
-    const all = [...app.vault.files.values(), ...app.vault.folders.values()];
-    for (const d of app.vault.folders.values()) d.children = all.filter((f) => f.path !== d.path && f.path.slice(0, Math.max(0, f.path.lastIndexOf("/"))) === d.path);
-    return all;
-  };
   const plugin = await loadPlugin(app);
   await plugin.refreshMeta();
   const json = () => JSON.parse(app.vault.contents.get(META));

@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { internals: I, createApp, loadPlugin } = require("./helpers/env");
 
-const META = I.META_DEFAULT_PATH;
+const META = `3 Ressources/${I.META_NAME}`;
 const HEADERS = `3 Ressources/${I.HEADERS_NAME}`;
 const NOW = new Date(2026, 11, 22, 10, 0, 0);
 

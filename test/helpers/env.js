@@ -118,7 +118,10 @@ function stringifyYaml(value) {
   return `${text}\n`;
 }
 
-const obsidian = { Plugin, Notice, MarkdownRenderChild, ItemView, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, stringifyYaml, __notices: notices };
+// Liste de valeurs sous un champ (panneau des propriétés, 0.20.0) : seul l'héritage est nécessaire au chargement.
+class AbstractInputSuggest {}
+
+const obsidian = { Plugin, AbstractInputSuggest, Notice, MarkdownRenderChild, ItemView, TFile, TFolder, TAbstractFile, getAllTags, parseYaml, stringifyYaml, __notices: notices };
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
@@ -126,6 +129,7 @@ Module._load = function (request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 globalThis.window = globalThis;
+globalThis.document = {};
 
 const IndexPlugin = require(path.resolve(__dirname, "..", "..", "plugin", "main.js"));
 
@@ -162,6 +166,17 @@ class FakeVault extends Events {
   }
   getAbstractFileByPath(p) {
     return this.files.get(p) || this.folders.get(p) || null;
+  }
+  // Racine et dossiers avec leur contenu direct, comme Obsidian.
+  getAllLoadedFiles() {
+    const root = Object.assign(new TFolder("/"), { name: "" });
+    const all = [root, ...this.files.values(), ...this.folders.values()];
+    const parentOf = (f) => (f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "/");
+    for (const d of all) if (d instanceof TFolder) d.children = all.filter((f) => f !== root && parentOf(f) === d.path);
+    return all;
+  }
+  getRoot() {
+    return this.getAllLoadedFiles()[0];
   }
   async read(file) {
     return this.contents.get(file.path) || "";
