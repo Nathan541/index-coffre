@@ -2483,6 +2483,16 @@ function isNote(file) {
 function describableFolder(folder) {
   return folder instanceof obsidian.TFolder && !!folder.path && folder.path !== "/";
 }
+// Dossier montré par une vue sans fichier : la page d'un dossier du module « Graphe du coffre ».
+function folderOfView(app, view) {
+  const state = view && typeof view.getState === "function" ? view.getState() : null;
+  const folder = state && typeof state.folder === "string" ? app.vault.getAbstractFileByPath(state.folder) : null;
+  return describableFolder(folder) ? folder : null;
+}
+// Note qui porte le nom de son dossier, rangée dedans.
+function isFolderNote(file, folder) {
+  return isNote(file) && !!file.parent && file.parent.path === folder.path && file.basename === folder.name;
+}
 function emptyEntry(fields) {
   const e = {};
   for (const f of fields || META_FIELDS) e[f.prop] = f.kind === "domaine" ? [] : null;
@@ -2616,12 +2626,17 @@ class FileMetaView extends obsidian.ItemView {
     this.contentEl.empty();
   }
   // Suit l'onglet actif. Un clic dans le panneau ou dans une autre barre latérale garde le fichier affiché.
-  // Un dossier reste affiché tant qu'aucun fichier n'est ouvert, par exemple quand le graphe passe au premier plan.
+  // Un dossier reste affiché tant qu'aucun fichier n'est ouvert, par exemple quand le graphe passe au premier plan,
+  // et quand le clic sur ce dossier ouvre sa note du même nom (Graphe du coffre).
   followLeaf(leaf) {
     if (!leaf || leaf.view === this) return;
-    const root = leaf.getRoot ? leaf.getRoot() : null;
-    if (!(leaf.view instanceof obsidian.FileView) && ((root && root !== this.app.workspace.rootSplit) || this.file instanceof obsidian.TFolder)) return;
     const f = leaf.view instanceof obsidian.FileView ? leaf.view.file : null;
+    const opened = f ? null : folderOfView(this.app, leaf.view);
+    if (opened) return this.show(opened);
+    const kept = this.file instanceof obsidian.TFolder ? this.file : null;
+    if (kept && (!f || (this.plugin.clickedFolder === kept.path && isFolderNote(f, kept)))) return;
+    const root = leaf.getRoot ? leaf.getRoot() : null;
+    if (!(leaf.view instanceof obsidian.FileView) && root && root !== this.app.workspace.rootSplit) return;
     this.show(describable(f) || isNote(f) ? f : null);
   }
   show(file) {
@@ -3342,6 +3357,7 @@ class VaultIndexPlugin extends obsidian.Plugin {
     );
     // En capture, comme le module « Graphe du coffre », qui retient certains clics de l'explorateur.
     this.registerDomEvent(document, "click", (e) => this.onExplorerClick(e), true);
+    this.registerDomEvent(document, "keydown", () => (this.clickedFolder = null), true);
     this.app.workspace.onLayoutReady(() => {
       const vault = this.app.vault;
       const mc = this.app.metadataCache;
@@ -3419,17 +3435,27 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
   // Clic sur un dossier dans l'explorateur : ses propriétés s'affichent dans le panneau. La flèche qui déplie le
   // dossier, un renommage en cours et les clics avec une touche (sélection) gardent leur seul rôle.
+  // Un clic sur un fichier remplace le dossier affiché, même si ce fichier était déjà ouvert.
   onExplorerClick(e) {
+    this.clickedFolder = null;
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     if (e.target.closest(".nav-folder-collapse-indicator, .collapse-icon, [contenteditable='true']")) return;
     const title = e.target.closest(".nav-files-container .nav-folder-title");
-    if (title) this.showProps(title.getAttribute("data-path"));
+    if (title) return this.showProps(title.getAttribute("data-path"));
+    const item = e.target.closest(".nav-files-container .nav-file-title");
+    const file = item ? this.app.vault.getAbstractFileByPath(item.getAttribute("data-path")) : null;
+    if (!describable(file) && !isNote(file)) return;
+    for (const leaf of this.app.workspace.getLeavesOfType(META_VIEW)) {
+      if (leaf.view instanceof FileMetaView && leaf.view.file instanceof obsidian.TFolder) leaf.view.show(file);
+    }
   }
   // Affiche les propriétés d'un dossier ou d'un fichier, sans prendre le curseur. Le panneau fermé s'ouvre
   // si l'ouverture automatique est active sur cet appareil.
   async showProps(path) {
     const target = this.app.vault.getAbstractFileByPath(path);
     if (!describableFolder(target) && !describable(target) && !isNote(target)) return;
+    // Dossier choisi d'un clic : sa note du même nom, si elle s'ouvre, ne prend pas sa place dans le panneau.
+    this.clickedFolder = describableFolder(target) ? target.path : null;
     if (this.panneauAuto[DEVICE] || this.app.workspace.getLeavesOfType(META_VIEW).length) await this.revealMetaPanel(false, target);
   }
 
@@ -4543,4 +4569,4 @@ class VaultIndexPlugin extends obsidian.Plugin {
 
 module.exports = VaultIndexPlugin;
 module.exports.default = VaultIndexPlugin;
-module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase, mergeProps, splitHeader, renameInValue, planArchives, archiveText, matchValues, META_NAME, HEADERS_NAME };
+module.exports.__internals = { bodyOf, summaryOf, filledProps, buildRows, sortValue, dateLabel, INDEX_PATH, JSON_PATH, createEnv, buildIndexData, buildJson, withoutDate, evaluateBase, mergeProps, splitHeader, renameInValue, planArchives, archiveText, matchValues, folderOfView, isFolderNote, META_NAME, HEADERS_NAME };

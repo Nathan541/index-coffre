@@ -94,3 +94,16 @@ test("clic sur un dossier de l'explorateur : ses propriétés s'affichent, sauf 
   assert.equal(shown.length, 1);
   await v.plugin.unload();
 });
+
+test("dossier affiché : page de dossier du graphe et note du même nom reconnues (0.20.1)", async () => {
+  const { app, at } = await vault();
+  app.addNote("01 Projets/Projet A/Projet A.md");
+  const view = (state) => ({ getState: () => state });
+  assert.equal(I.folderOfView(app, view({ folder: "01 Projets/Projet A" })), at("01 Projets/Projet A"));
+  assert.equal(I.folderOfView(app, view({ folder: "01 Projets/Absent" })), null);
+  assert.equal(I.folderOfView(app, view({})), null);
+  assert.equal(I.folderOfView(app, null), null);
+  assert.equal(I.isFolderNote(at("01 Projets/Projet A/Projet A.md"), at("01 Projets/Projet A")), true);
+  assert.equal(I.isFolderNote(at("01 Projets/Projet A/Note.md"), at("01 Projets/Projet A")), false);
+  assert.equal(I.isFolderNote(at("01 Projets/Projet A/Projet A.md"), at("01 Projets")), false);
+});
